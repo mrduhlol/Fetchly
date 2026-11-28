@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -33,6 +34,7 @@ fun LiteFormatDialog(state: LiteResolveState, vm: LiteResolveViewModel, download
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LiteFormatContent(state: LiteResolveState, vm: LiteResolveViewModel, download: () -> Unit, close: () -> Unit) {
     val parentColors = MaterialTheme.colorScheme
@@ -49,6 +51,8 @@ private fun LiteFormatContent(state: LiteResolveState, vm: LiteResolveViewModel,
             surfaceVariant = Color(0xFF38302A),
             onSurfaceVariant = Parchment,
             outline = Color(0xFF9B8061),
+            error = Color(0xFFFFB4A9),
+            onError = Color(0xFF571A13),
         ),
         typography = MaterialTheme.typography,
         shapes = MaterialTheme.shapes,
@@ -89,7 +93,7 @@ private fun LiteFormatContent(state: LiteResolveState, vm: LiteResolveViewModel,
                 Text(media.title, style = MaterialTheme.typography.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 media.uploader?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 val kinds = media.options.map { it.kind }.distinct()
-                if (kinds.size > 1) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (kinds.size > 1) FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     kinds.forEach { kind ->
                         FilterChip(selected?.kind == kind, onClick = {
                             media.options.firstOrNull { it.kind == kind && !it.silentVideo }?.let { vm.select(it.id) }
@@ -101,21 +105,26 @@ private fun LiteFormatContent(state: LiteResolveState, vm: LiteResolveViewModel,
                 }
                 Column(Modifier.selectableGroup()) {
                     media.options.filter { it.kind == (selected?.kind ?: media.options.firstOrNull()?.kind) }.forEach { option ->
-                        Row(Modifier.fillMaxWidth().selectable(selected?.id == option.id,
+                        Row(Modifier.fillMaxWidth().heightIn(min = androidx.compose.ui.platform.LocalViewConfiguration.current.minimumTouchTargetSize.height).selectable(selected?.id == option.id,
                             enabled = !state.adding, role = Role.RadioButton, onClick = { vm.select(option.id) })
                             .padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             RadioButton(selected?.id == option.id, onClick = null)
                             Column(Modifier.weight(1f).padding(start = 8.dp)) {
                                 Text(option.label)
                                 Text("${option.container.uppercase()} · ${option.audioDescription}", style = MaterialTheme.typography.bodySmall)
+                                Text(FormatSize.formatApprox(option.sizeBytes) ?: "Size unknown", style = MaterialTheme.typography.bodySmall)
                             }
-                            Text((if (option.kind == QualityKind.AUDIO && option.sizeBytes != null) "~" else "") + (FormatSize.format(option.sizeBytes) ?: "Size unknown"), style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
             }
-            if (state.silent) Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(state.silentConfirmed, vm::confirmSilent, enabled = !state.adding)
+            if (state.silent) Row(
+                modifier = Modifier.fillMaxWidth().heightIn(min = androidx.compose.ui.platform.LocalViewConfiguration.current.minimumTouchTargetSize.height)
+                    .toggleable(state.silentConfirmed, enabled = !state.adding, role = Role.Checkbox, onValueChange = vm::confirmSilent),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(state.silentConfirmed, onCheckedChange = null, enabled = !state.adding)
                 Text("Download selected video without sound", style = MaterialTheme.typography.bodySmall)
             }
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
