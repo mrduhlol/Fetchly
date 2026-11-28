@@ -1,5 +1,8 @@
 package com.fetchly.app.ui.downloads
 
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -253,7 +256,7 @@ private fun LibraryCategories(history: List<HistoryEntry>, selected: LibraryFilt
                     val count = DownloadLibrary.filter(history, "", category).size
                     Surface(
                         onClick = { onSelect(category) },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).semantics { this.selected = selected == category },
                         shape = MaterialTheme.shapes.medium,
                         color = if (selected == category) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
                         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -357,13 +360,16 @@ private fun HistoryRow(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (entry.thumbnailUrl != null) {
-                coil.compose.AsyncImage(
-                    model = entry.thumbnailUrl, contentDescription = null,
-                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    modifier = Modifier.size(52.dp).clip(MaterialTheme.shapes.small),
-                )
-            } else Icon(statusIcon(entry.status), contentDescription = null, tint = statusTint(entry.status))
+            Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
+                Icon(statusIcon(entry.status), contentDescription = null, tint = statusTint(entry.status))
+                if (entry.thumbnailUrl != null) {
+                    coil.compose.AsyncImage(
+                        model = entry.thumbnailUrl, contentDescription = null,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().clip(MaterialTheme.shapes.small),
+                    )
+                }
+            }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
