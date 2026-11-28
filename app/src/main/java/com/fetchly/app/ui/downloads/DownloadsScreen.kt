@@ -290,7 +290,7 @@ private fun ActiveCard(active: ActiveDownload, translucent: Boolean, enabled: Bo
     ) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).alpha(if (paused) 0.45f else 1f)) {
+                Column(Modifier.weight(1f)) {
                     Text(
                         active.entry.title,
                         style = MaterialTheme.typography.titleMedium,
@@ -306,11 +306,12 @@ private fun ActiveCard(active: ActiveDownload, translucent: Boolean, enabled: Bo
                 IconButton(onClick = onPause, enabled = enabled) {
                     Icon(painterResource(if (paused) R.drawable.ic_play_outline else R.drawable.ic_pause_outline),
                         contentDescription = if (paused) "Resume download" else "Pause download",
-                        tint = if (paused) androidx.compose.ui.graphics.Color(0xFF239B56) else MaterialTheme.colorScheme.onSurface)
+                        tint = if (paused) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface)
                 }
-                IconButton(onClick = onCancel, enabled = enabled && !paused) {
-                    Icon(Icons.Filled.Close, contentDescription = "Cancel this download",
-                        modifier = Modifier.alpha(if (paused) 0.35f else 1f))
+                if (!paused) {
+                    IconButton(onClick = onCancel, enabled = enabled) {
+                        Icon(Icons.Filled.Close, contentDescription = "Cancel this download")
+                    }
                 }
             }
             Spacer(Modifier.height(10.dp))
