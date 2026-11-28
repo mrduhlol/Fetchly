@@ -47,15 +47,8 @@ fun ResultScreen(
     var confirmSilent by remember { mutableStateOf(false) }
     val media = state.media
     val availableVideoFormats = state.visibleOptions.map { it.container.lowercase() }.distinct()
-    val defaultVideoFormat = listOf("mp4", "mkv").firstOrNull { it in availableVideoFormats }
-    var selectedVideoFormat by remember(media, defaultVideoFormat) { mutableStateOf(defaultVideoFormat) }
-    LaunchedEffect(media, state.activeKind, defaultVideoFormat) {
-        if (state.activeKind == QualityKind.VIDEO && defaultVideoFormat != null &&
-            state.selected?.container?.equals(selectedVideoFormat, ignoreCase = true) != true) {
-            state.visibleOptions.firstOrNull { it.container.equals(defaultVideoFormat, ignoreCase = true) }
-                ?.let { viewModel.select(it.id) }
-        }
-    }
+    val selectedVideoFormat = state.selected?.container?.lowercase()
+        ?: listOf("mp4", "mkv").firstOrNull { it in availableVideoFormats }
     if (confirmSilent) {
         AlertDialog(
             onDismissRequest = { confirmSilent = false },
@@ -80,11 +73,13 @@ fun ResultScreen(
                         Text("Fetch media", style = MaterialTheme.typography.headlineMedium)
                         Spacer(Modifier.height(16.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Thumbnail(media, Modifier.fillMaxWidth().aspectRatio(
-                                if ((media.height ?: 0) > (media.width ?: Int.MAX_VALUE)) 9f / 16f else 16f / 9f))
+                            Thumbnail(media, Modifier.fillMaxWidth().heightIn(max = 256.dp).aspectRatio(16f / 9f))
                             Text(media.title, style = MaterialTheme.typography.titleLarge, maxLines = 3,
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
                                 PlatformBadge(media.platform)
                                 if (factsFor(media).isNotBlank()) Text(factsFor(media),
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -134,7 +129,6 @@ fun ResultScreen(
                                         FilterChip(
                                             selected = selectedVideoFormat == format,
                                             onClick = {
-                                                selectedVideoFormat = format
                                                 state.visibleOptions.firstOrNull { it.container.equals(format, true) }
                                                     ?.let { viewModel.select(it.id) }
                                             },
