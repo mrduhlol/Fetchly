@@ -69,9 +69,10 @@ object MediaStorePublisher {
     }
 
     /** Removes a previously published file; false when it was already gone. */
-    fun delete(context: Context, uri: String): Boolean =
-        runCatching { context.contentResolver.delete(Uri.parse(uri), null, null) > 0 }
-            .getOrDefault(false)
+    fun delete(context: Context, uri: String, reportFailure: Boolean = false): Boolean {
+        val result = runCatching { context.contentResolver.delete(Uri.parse(uri), null, null) > 0 }
+        return if (reportFailure) result.getOrThrow() else result.getOrDefault(false)
+    }
 
     private fun collection(mediaType: MediaType): Uri = when (mediaType) {
         MediaType.VIDEO -> MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
