@@ -117,7 +117,7 @@ class DownloadQueue(
         if (deleteFile) {
             // MediaStore deletion is a ContentResolver call: never on Main.
             withContext(Dispatchers.IO) {
-                entry.outputUri?.let { MediaStorePublisher.delete(context, it) }
+                entry.outputUri?.let { MediaStorePublisher.delete(context, it, reportFailure = true) }
             }
         }
         history.delete(id)
