@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -13,6 +14,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
@@ -57,6 +59,7 @@ object Routes {
 fun FetchlyNav(graph: AppGraph, navController: NavHostController = rememberNavController()) {
     val entry by navController.currentBackStackEntryAsState()
     val route = entry?.destination?.route
+    val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     Column(Modifier.fillMaxSize()) {
     NavHost(navController = navController, startDestination = Routes.HOME, modifier = Modifier.weight(1f)) {
         composable(Routes.HOME) {
@@ -160,7 +163,7 @@ fun FetchlyNav(graph: AppGraph, navController: NavHostController = rememberNavCo
             )
         }
     }
-    if (route in listOf(Routes.HOME, Routes.DOWNLOADS, Routes.LIBRARY)) {
+    if (!keyboardVisible && route in listOf(Routes.HOME, Routes.DOWNLOADS, Routes.LIBRARY)) {
         FetchlyNavigationDock(route = route) { destination ->
             if (route != destination) navController.navigate(destination) {
                 popUpTo(Routes.HOME) { saveState = true }
@@ -189,7 +192,7 @@ private fun FetchlyNavigationDock(route: String?, onNavigate: (String) -> Unit) 
     )
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val colors = MaterialTheme.colorScheme
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxWidth().background(colors.background), contentAlignment = Alignment.Center) {
         Surface(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                 .widthIn(max = 600.dp)
