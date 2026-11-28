@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
@@ -25,9 +26,11 @@ import com.fetchly.app.ui.components.ExternalLinks
 import com.fetchly.app.ui.settings.SettingsViewModel
 import com.fetchly.app.ui.theme.UiScale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LiteSettings(vm: SettingsViewModel, onBack: () -> Unit) {
     val context = LocalContext.current
+    val touchTarget = LocalViewConfiguration.current.minimumTouchTargetSize
     val owner = LocalLifecycleOwner.current
     var notifications by remember { mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled()) }
     var confirmClear by remember { mutableStateOf(false) }
@@ -50,9 +53,19 @@ fun LiteSettings(vm: SettingsViewModel, onBack: () -> Unit) {
             Text("Settings", style = MaterialTheme.typography.headlineMedium)
             Text("App zoom", style = MaterialTheme.typography.titleMedium)
             Text("Choose how large Fetchly Lite appears.", style = MaterialTheme.typography.bodySmall)
-            Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.SpaceBetween) {
+            FlowRow(
+                Modifier.fillMaxWidth().selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 UiScale.entries.forEach { choice ->
-                    Row(Modifier.selectable(uiScale == choice, role = Role.RadioButton, onClick = { vm.setUiScale(choice) }), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.sizeIn(minWidth = touchTarget.width, minHeight = touchTarget.height)
+                            .selectable(uiScale == choice, role = Role.RadioButton, onClick = { vm.setUiScale(choice) })
+                            .padding(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         RadioButton(uiScale == choice, onClick = null)
                         Text("${choice.percent}%")
                     }
@@ -76,7 +89,9 @@ fun LiteSettings(vm: SettingsViewModel, onBack: () -> Unit) {
             Text("Downloads", style = MaterialTheme.typography.titleMedium)
             Column(Modifier.selectableGroup()) {
                 DefaultQuality.entries.forEach { choice ->
-                    Row(Modifier.fillMaxWidth().selectable(quality == choice, role = Role.RadioButton, onClick = { vm.setDefaultQuality(choice) }), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = touchTarget.height)
+                        .selectable(quality == choice, role = Role.RadioButton, onClick = { vm.setDefaultQuality(choice) }),
+                        verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(quality == choice, null)
                         Text(if (choice == DefaultQuality.ASK) "Ask every time" else "Best available", Modifier.padding(start = 8.dp))
                     }
