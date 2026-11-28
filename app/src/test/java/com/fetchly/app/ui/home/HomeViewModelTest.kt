@@ -260,6 +260,19 @@ class HomeViewModelTest {
         }
 
     @Test
+    fun `typing a link discards a previously offered clipboard suggestion`() = runTest(mainDispatcher.dispatcher) {
+        val (viewModel, _) = viewModel(FakeRepository(ResolveOutcome.Success(info)))
+        viewModel.offerClipboard("https://example.com/clipboard")
+        assertNotNull(viewModel.state.value.suggestion)
+
+        val typed = "https://example.com/typed"
+        viewModel.onInputChange(typed)
+        viewModel.acceptSuggestion()
+        assertNull(viewModel.state.value.suggestion)
+        assertEquals(typed, viewModel.state.value.input)
+    }
+
+    @Test
     fun `typing query punctuation preserves the editable URL`() = runTest(mainDispatcher.dispatcher) {
         val (viewModel, _) = viewModel(FakeRepository(ResolveOutcome.Success(info)))
         viewModel.onInputChange("https://www.youtube.com/watch?")
