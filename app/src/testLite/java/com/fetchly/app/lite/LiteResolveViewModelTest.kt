@@ -112,6 +112,27 @@ class LiteResolveViewModelTest {
         assertTrue(vm.state.value.items.isEmpty())
         assertEquals("https://example.com/new", vm.state.value.input)
     }
+    @Test fun `dismissed results keep the draft without scheduling another resolve`() = runTest(main.dispatcher) {
+        val vm = vm()
+        vm.input(media.sourceUrl)
+        assertTrue(vm.state.value.autoFetchPending)
+        vm.resolve()
+        advanceUntilIdle()
+        vm.dismiss()
+        assertEquals(media.sourceUrl, vm.state.value.input)
+        assertFalse(vm.state.value.autoFetchPending)
+    }
+
+    @Test fun `reinitializing the same share preserves the selected format`() = runTest(main.dispatcher) {
+        val vm = vm(ask = true)
+        vm.initializeShare(media.sourceUrl)
+        advanceUntilIdle()
+        vm.select(media.options.single().id)
+        vm.initializeShare(media.sourceUrl)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.canDownload)
+    }
+
     @Test fun `private URLs and multiple links do not reach extraction`() = runTest(main.dispatcher) {
         var calls = 0
         val vm = LiteResolveViewModel(ResolveUrlUseCase(object : MediaRepository {
