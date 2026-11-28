@@ -54,7 +54,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             handleIncoming(intent)
         } else {
-            pendingViewLink = savedInstanceState.getString(STATE_PENDING_VIEW_LINK)
+            savedInstanceState.getString(STATE_PENDING_VIEW_LINK)?.let { deliverViewLink(it) }
         }
         if (BuildConfig.IS_LITE) {
             enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -128,7 +128,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putString(STATE_PENDING_VIEW_LINK, pendingViewLink)
+        val pending = if (BuildConfig.IS_LITE) graph.incoming.text.value else pendingViewLink
+        outState.putString(STATE_PENDING_VIEW_LINK, pending)
     }
 
     private fun redirectSharedIntent(incoming: Intent?, finishMain: Boolean = false): Boolean {
@@ -142,7 +143,10 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncoming(intent: Intent?) {
         if (intent?.action != Intent.ACTION_VIEW) return
-        val link = intent.dataString ?: return
+        intent.dataString?.let { deliverViewLink(it) }
+    }
+
+    private fun deliverViewLink(link: String) {
         if (BuildConfig.IS_LITE) graph.incoming.share(link)
         else pendingViewLink = link.take(128 * 1024 + 1)
     }
