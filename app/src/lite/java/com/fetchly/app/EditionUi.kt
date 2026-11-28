@@ -72,10 +72,11 @@ object EditionUi {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val artHeight = maxWidth * (1601f / 720f)
             val canvasHeight = maxOf(maxHeight, artHeight)
+            val contentTop = minOf(artHeight * .43f, maxHeight * .34f)
             Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 LiteBackdrop(R.drawable.lite_welcome, Modifier.fillMaxWidth().heightIn(min = canvasHeight)) {
                     Column(Modifier.align(Alignment.TopCenter).widthIn(max = 480.dp).fillMaxWidth()
-                        .padding(top = minOf(artHeight * .43f, maxHeight * .34f), start = 28.dp, end = 28.dp, bottom = 150.dp),
+                        .padding(top = contentTop, start = 28.dp, end = 28.dp, bottom = 150.dp),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
                         AnimatedVisibility(textVisible, enter = fadeIn(tween(1100))) {
                             Surface(color = Ink, shape = androidx.compose.foundation.shape.RoundedCornerShape(3.dp)) {
