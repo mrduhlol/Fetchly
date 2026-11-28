@@ -16,7 +16,13 @@ data class BatchRow(val url: String, val media: MediaInfo? = null, val option: Q
     val name: String = "", val selected: Boolean = true, val message: String = "Waiting to check", val added: Boolean = false)
 data class BatchState(val input: String = "", val rows: List<BatchRow> = emptyList(),
     val quality: BatchQuality = BatchQuality.BEST, val checking: Boolean = false,
-    val adding: Boolean = false, val message: String? = null)
+    val adding: Boolean = false, val message: String? = null) {
+    val draftMatchesRows: Boolean
+        get() {
+            val parsed = BatchLinks.parse(input)
+            return !parsed.overLimit && parsed.urls == rows.map { it.url }
+        }
+}
 class BatchViewModel(private val resolver: ResolveUrlUseCase, session: ResolveSession,
     private val commands: DownloadCommands) : ViewModel() {
     private val requestedKind = session.batchKind
@@ -63,7 +69,7 @@ class BatchViewModel(private val resolver: ResolveUrlUseCase, session: ResolveSe
     }
     fun download() {
         val current = state.value
-        if (current.adding || current.checking) return
+        if (current.adding || current.checking || !current.draftMatchesRows) return
         val ready = current.rows.filter { it.selected && !it.added && it.media != null && it.option != null }
         if (ready.isEmpty()) return
         mutable.update { it.copy(adding = true) }
