@@ -131,8 +131,10 @@ fun ResultScreen(
                                         FilterChip(
                                             selected = selectedVideoFormat == format,
                                             onClick = {
-                                                state.visibleOptions.firstOrNull { it.container.equals(format, true) }
-                                                    ?.let { viewModel.select(it.id) }
+                                                if (!state.selected?.container.equals(format, ignoreCase = true)) {
+                                                    state.visibleOptions.firstOrNull { it.container.equals(format, true) }
+                                                        ?.let { viewModel.select(it.id) }
+                                                }
                                             },
                                             enabled = !state.enqueuing,
                                             label = { Text(format.uppercase()) },
@@ -154,7 +156,7 @@ fun ResultScreen(
                         state.error?.let { StatusCard(it, isError = true) }
                         Text(
                             state.selected?.let { "${it.label} · ${it.container.uppercase()} · ${FormatSize.formatApprox(it.sizeBytes) ?: "Size unknown"}" }
-                                ?: "Select a format to continue",
+                                ?: "Select a quality to continue",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
