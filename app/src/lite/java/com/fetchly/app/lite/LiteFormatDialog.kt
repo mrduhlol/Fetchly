@@ -16,6 +16,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -75,7 +77,9 @@ private fun LiteFormatContent(state: LiteResolveState, vm: LiteResolveViewModel,
                                 AsyncImage(media.thumbnailUrl, "Preview item ${index + 1}",
                                     Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                                 Checkbox(index in state.selected, { vm.toggle(index) }, enabled = !state.adding,
-                                    modifier = Modifier.align(Alignment.TopEnd))
+                                    modifier = Modifier.align(Alignment.TopEnd).semantics {
+                                        contentDescription = "Include item ${index + 1}"
+                                    })
                             }
                             TextButton(onClick = { vm.focus(index) }, enabled = !state.adding) {
                                 Text(if (index == state.focused) "Item ${index + 1} · Editing" else "Item ${index + 1}")
