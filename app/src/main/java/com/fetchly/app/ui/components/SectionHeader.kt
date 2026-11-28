@@ -5,6 +5,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 
@@ -15,6 +17,7 @@ fun SectionHeader(title: String, modifier: Modifier = Modifier, horizontalPaddin
         title,
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.primary,
-        modifier = modifier.padding(start = horizontalPadding, end = horizontalPadding, top = 24.dp, bottom = 8.dp),
+        modifier = modifier.semantics { heading() }
+            .padding(start = horizontalPadding, end = horizontalPadding, top = 24.dp, bottom = 8.dp),
     )
 }
