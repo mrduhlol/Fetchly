@@ -43,6 +43,7 @@ data class LiteResolveState(
     val error: String? = null, val adding: Boolean = false,
     val silentConfirmed: Boolean = false, val complete: Boolean = false,
     val notice: String? = null,
+    val autoFetchPending: Boolean = false,
 ) {
     fun option(index: Int): QualityOption? = items.getOrNull(index)?.options?.firstOrNull { it.id == choices[index] }
     val silent: Boolean get() = selected.any { option(it)?.silentVideo == true }
@@ -60,12 +61,19 @@ class LiteResolveViewModel(
     val state = mutable.asStateFlow()
     private var job: Job? = null
     private var generation = 0
+    private var shareInitialized = false
+
+    fun initializeShare(text: String) {
+        if (shareInitialized) return
+        shareInitialized = true
+        resolve(text)
+    }
 
     fun input(text: String) {
         if (state.value.adding) return
         generation++
         job?.cancel()
-        mutable.value = LiteResolveState(input = text.take(128 * 1024 + 1))
+        mutable.value = LiteResolveState(input = text.take(128 * 1024 + 1), autoFetchPending = true)
     }
 
     fun resolve(text: String = state.value.input) {
