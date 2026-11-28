@@ -1,5 +1,8 @@
 package com.fetchly.app.ui.downloads
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -53,6 +56,7 @@ fun MediaDetailsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 32.dp),
         ) {
