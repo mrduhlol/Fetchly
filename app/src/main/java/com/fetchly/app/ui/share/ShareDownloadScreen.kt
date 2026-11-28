@@ -14,12 +14,14 @@ import com.fetchly.app.ui.components.PlaqueButton
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.fetchly.app.domain.model.QualityKind
@@ -109,8 +111,14 @@ fun ShareDownloadScreen(state: ShareDownloadState, onKind: (QualityKind) -> Unit
                     state.selected?.let { option ->
                         Text(listOfNotNull(FormatSize.formatApprox(option.sizeBytes) ?: "Size unknown").joinToString(" · "), style = MaterialTheme.typography.bodySmall)
                         if (option.silentVideo) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(state.silentConfirmed, onSilent, enabled = !state.adding)
+                            Row(
+                                modifier = Modifier.fillMaxWidth()
+                                    .heightIn(min = androidx.compose.ui.platform.LocalViewConfiguration.current.minimumTouchTargetSize.height)
+                                    .toggleable(state.silentConfirmed, enabled = !state.adding, role = Role.Checkbox, onValueChange = onSilent),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(state.silentConfirmed, onCheckedChange = null, enabled = !state.adding)
                                 Text("Download this video without sound", style = MaterialTheme.typography.bodySmall)
                             }
                         }
@@ -122,11 +130,14 @@ fun ShareDownloadScreen(state: ShareDownloadState, onKind: (QualityKind) -> Unit
                     if (state.sourceUrl != null) TextButton(onClick = onRetry, enabled = !state.adding && !state.checking) { Text("Retry") }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 TextButton(onClick = onCancel, enabled = !state.adding) { Text("Cancel") }
                 PlaqueButton(onClick = onDownload, enabled = state.canDownload) {
-                    if (state.adding) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = com.fetchly.app.ui.components.FetchlyButtonColors.content)
-                    else Text("Download")
+                    Text(if (state.adding) "Adding…" else "Download")
                 }
             }
         }
