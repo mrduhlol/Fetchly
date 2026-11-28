@@ -74,10 +74,11 @@ class MainActivity : ComponentActivity() {
             }
             // Status-bar icon lightness follows the in-app theme, not just
             // the system one.
-            LaunchedEffect(dark) {
+            val darkSystemBars = dark || splashVisible
+            LaunchedEffect(darkSystemBars) {
                 enableEdgeToEdge(
-                    statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark },
-                    navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark },
+                    statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { darkSystemBars },
+                    navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { darkSystemBars },
                 )
             }
             LaunchedEffect(welcome.completed, splashVisible) {
@@ -131,16 +132,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestNotificationPermissionIfNeeded() {
-        if (BuildConfig.IS_LITE) {
-            val preferences = getSharedPreferences("share_download", MODE_PRIVATE)
-            if (preferences.getBoolean("asked_for_notifications", false)) return
-            preferences.edit().putBoolean("asked_for_notifications", true).apply()
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
-        ) {
-            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
+        ) return
+
+        val preferences = getSharedPreferences("share_download", MODE_PRIVATE)
+        if (preferences.getBoolean("asked_for_notifications", false)) return
+        preferences.edit().putBoolean("asked_for_notifications", true).apply()
+        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 }
