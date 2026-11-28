@@ -189,9 +189,11 @@ private fun FetchlyNavigationDock(route: String?, onNavigate: (String) -> Unit) 
     )
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val colors = MaterialTheme.colorScheme
-    Surface(color = colors.background) {
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Surface(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                .widthIn(max = 600.dp)
+                .fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
             color = colors.surfaceContainerLow,
             border = BorderStroke(0.5.dp, colors.outlineVariant),
@@ -214,7 +216,7 @@ private fun FetchlyNavigationDock(route: String?, onNavigate: (String) -> Unit) 
                                 )
                                 .padding(horizontal = 4.dp, vertical = 12.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterVertically),
+                            verticalArrangement = Arrangement.spacedBy(7.dp),
                         ) {
                             Icon(painterResource(icon), null, Modifier.size(23.dp), tint = contentColor)
                             Text(
@@ -222,6 +224,7 @@ private fun FetchlyNavigationDock(route: String?, onNavigate: (String) -> Unit) 
                                 color = contentColor,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                             )
                         }
                     }
