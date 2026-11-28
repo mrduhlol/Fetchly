@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -73,7 +74,8 @@ object EditionUi {
             val canvasHeight = maxOf(maxHeight, artHeight)
             Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 LiteBackdrop(R.drawable.lite_welcome, Modifier.fillMaxWidth().heightIn(min = canvasHeight)) {
-                    Column(Modifier.fillMaxWidth().padding(top = artHeight * .43f, start = 28.dp, end = 28.dp, bottom = 150.dp),
+                    Column(Modifier.align(Alignment.TopCenter).widthIn(max = 480.dp).fillMaxWidth()
+                        .padding(top = minOf(artHeight * .43f, maxHeight * .34f), start = 28.dp, end = 28.dp, bottom = 150.dp),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
                         AnimatedVisibility(textVisible, enter = fadeIn(tween(1100))) {
                             Surface(color = Ink, shape = androidx.compose.foundation.shape.RoundedCornerShape(3.dp)) {
@@ -101,25 +103,31 @@ object EditionUi {
     @Composable
     private fun Main(graph: AppGraph, requestNotifications: (() -> Unit) -> Unit) {
         var route by rememberSaveable { mutableStateOf("home") }
+        var settingsOpen by rememberSaveable { mutableStateOf(false) }
+        val tabState = rememberSaveableStateHolder()
         val vm: LiteResolveViewModel = viewModel { LiteResolveViewModel(graph.resolver, graph.queue, graph.settings.defaultQuality) }
         val state by vm.state.collectAsStateWithLifecycle()
         val downloadsVm: DownloadsViewModel = viewModel { DownloadsViewModel(graph.history, graph.queue, graph.downloadWorks) }
         val incoming by graph.incoming.text.collectAsStateWithLifecycle()
-        LaunchedEffect(incoming) { incoming?.let { route = "home"; vm.resolve(it); graph.incoming.consume() } }
+        LaunchedEffect(incoming) { incoming?.let { settingsOpen = false; route = "home"; vm.resolve(it); graph.incoming.consume() } }
         LaunchedEffect(state.complete) { if (state.complete) { route = "downloads"; vm.dismiss() } }
-        BackHandler(route != "home") { route = "home" }
+        BackHandler(settingsOpen || route != "home") {
+            if (settingsOpen) settingsOpen = false else route = "home"
+        }
         Column(Modifier.fillMaxSize()) {
             val art = when (route) { "downloads" -> R.drawable.lite_downloads; "library" -> R.drawable.lite_library; else -> R.drawable.lite_home }
-            if (route == "settings") {
+            if (settingsOpen) {
                 val settingsVm: SettingsViewModel = viewModel { SettingsViewModel(graph.settings, graph.history, graph.engine) }
-                Box(Modifier.weight(1f).background(Ink)) { LiteSettings(settingsVm) { route = "home" } }
+                Box(Modifier.weight(1f).background(Ink)) { LiteSettings(settingsVm) { settingsOpen = false } }
             } else {
                 Box(Modifier.weight(1f)) {
-                    if (route == "home") Home(state, vm) { route = "settings" }
-                    else LiteBackdrop(art, Modifier.fillMaxSize()) {
-                        Column {
-                            Header { route = "settings" }
-                            LiteDownloads(downloadsVm, route == "library") { route = "home" }
+                    tabState.SaveableStateProvider(route) {
+                        if (route == "home") Home(state, vm) { settingsOpen = true }
+                        else LiteBackdrop(art, Modifier.fillMaxSize()) {
+                            Column {
+                                Header { settingsOpen = true }
+                                LiteDownloads(downloadsVm, route == "library") { route = "home" }
+                            }
                         }
                     }
                 }
@@ -155,10 +163,11 @@ object EditionUi {
     private fun Home(state: LiteResolveState, vm: LiteResolveViewModel, settings: () -> Unit) {
         val clipboard = LocalClipboardManager.current
         val keyboard = LocalSoftwareKeyboardController.current
-        LaunchedEffect(state.input) {
+        LaunchedEffect(state.input, state.autoFetchPending) {
+            if (!state.autoFetchPending) return@LaunchedEffect
             delay(650)
             val current = vm.state.value
-            if (current.input.isNotBlank() && !current.loading && current.items.isEmpty() && current.error == null &&
+            if (current.autoFetchPending && current.input.isNotBlank() &&
                 BatchLinks.parse(current.input).urls.size == 1) { keyboard?.hide(); vm.resolve() }
         }
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -190,12 +199,13 @@ object EditionUi {
         val vm: LiteResolveViewModel = viewModel { LiteResolveViewModel(graph.resolver, graph.queue, graph.settings.defaultQuality) }
         val state by vm.state.collectAsStateWithLifecycle()
         val context = LocalContext.current
-        LaunchedEffect(Unit) { vm.resolve(text) }
+        val uiScale by graph.settings.uiScale.collectAsStateWithLifecycle(initialValue = UiScale.COMPACT)
+        LaunchedEffect(text) { vm.initializeShare(text) }
         BackHandler { if (!state.adding) close() }
         LaunchedEffect(state.adding) { (context as? android.app.Activity)?.setFinishOnTouchOutside(!state.adding) }
         LaunchedEffect(state.complete) { if (state.complete) {
             Toast.makeText(context, state.notice ?: "Added to downloads.", Toast.LENGTH_SHORT).show(); close()
         } }
-        LiteTheme { LiteFormatDialog(state, vm, { requestNotifications(vm::download) }, close, floating = true) }
+        LiteTheme(uiScale) { LiteFormatDialog(state, vm, { requestNotifications(vm::download) }, close, floating = true) }
     }
 }
