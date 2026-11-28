@@ -30,15 +30,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.compose.rememberNavController
 import com.fetchly.app.data.AppGraph
 import com.fetchly.app.domain.model.ThemeChoice
 import com.fetchly.app.ui.navigation.FetchlyNav
+import com.fetchly.app.ui.navigation.Routes
 import com.fetchly.app.ui.theme.FetchlyAppTheme
 import com.fetchly.app.ui.theme.FetchlyTheme
 
 class MainActivity : ComponentActivity() {
 
     private val graph: AppGraph get() = (application as FetchlyApp).graph
+    private var pendingViewLink by mutableStateOf<String?>(null)
 
     /** Notification permission prompt; the ask happens once, quietly. */
     private val notificationPermission =
@@ -48,7 +51,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (redirectSharedIntent(intent, finishMain = true)) return
         enableEdgeToEdge()
-        handleIncoming(intent)
+        if (savedInstanceState == null) {
+            handleIncoming(intent)
+        } else {
+            pendingViewLink = savedInstanceState.getString(STATE_PENDING_VIEW_LINK)
+        }
         if (BuildConfig.IS_LITE) {
             enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
                 navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT))
@@ -91,7 +98,16 @@ class MainActivity : ComponentActivity() {
                             when (welcome.completed) {
                                 null -> Unit
                                 false -> WelcomeScreen(welcome, welcomeViewModel::getStarted)
-                                true -> FetchlyNav(graph)
+                                true -> {
+                                    val navigation = rememberNavController()
+                                    FetchlyNav(graph, navigation)
+                                    LaunchedEffect(pendingViewLink) {
+                                        val link = pendingViewLink ?: return@LaunchedEffect
+                                        navigation.popBackStack(Routes.HOME, inclusive = false)
+                                        graph.incoming.share(link)
+                                        pendingViewLink = null
+                                    }
+                                }
                             }
                         }
                         if (splashVisible) {
@@ -110,6 +126,11 @@ class MainActivity : ComponentActivity() {
         handleIncoming(intent)
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_PENDING_VIEW_LINK, pendingViewLink)
+    }
+
     private fun redirectSharedIntent(incoming: Intent?, finishMain: Boolean = false): Boolean {
         if (incoming?.action != Intent.ACTION_SEND && incoming?.action != Intent.ACTION_SEND_MULTIPLE) return false
         startActivity(Intent(incoming).setClass(this, ShareDownloadActivity::class.java)
@@ -119,16 +140,11 @@ class MainActivity : ComponentActivity() {
         return true
     }
 
-    /** VIEW links continue into the full app. */
     private fun handleIncoming(intent: Intent?) {
-        when (intent?.action) {
-            Intent.ACTION_SEND -> {
-                if (intent.type?.startsWith("text/") == true) {
-                    intent.getStringExtra(Intent.EXTRA_TEXT)?.let(graph.incoming::share)
-                }
-            }
-            Intent.ACTION_VIEW -> intent.dataString?.let(graph.incoming::share)
-        }
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val link = intent.dataString ?: return
+        if (BuildConfig.IS_LITE) graph.incoming.share(link)
+        else pendingViewLink = link.take(128 * 1024 + 1)
     }
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -141,5 +157,9 @@ class MainActivity : ComponentActivity() {
         if (preferences.getBoolean("asked_for_notifications", false)) return
         preferences.edit().putBoolean("asked_for_notifications", true).apply()
         notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private companion object {
+        const val STATE_PENDING_VIEW_LINK = "pendingViewLink"
     }
 }
