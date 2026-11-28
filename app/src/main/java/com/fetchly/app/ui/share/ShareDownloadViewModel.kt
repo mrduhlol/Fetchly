@@ -66,6 +66,7 @@ class ShareDownloadViewModel(
         checkJob?.cancel()
         val token = ++generation
         mutable.update { it.copy(sourceUrl = url, media = null, kind = null, selectedId = null,
+            videoContainer = "mp4",
             checking = true, error = null, silentConfirmed = false, stage = "Checking the link…") }
         checkJob = viewModelScope.launch {
             val result = try {
