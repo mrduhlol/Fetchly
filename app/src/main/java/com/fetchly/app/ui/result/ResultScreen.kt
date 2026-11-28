@@ -73,7 +73,9 @@ fun ResultScreen(
                         Text("Fetch media", style = MaterialTheme.typography.headlineMedium)
                         Spacer(Modifier.height(16.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Thumbnail(media, Modifier.fillMaxWidth().heightIn(max = 256.dp).aspectRatio(16f / 9f))
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                Thumbnail(media, Modifier.widthIn(max = 448.dp).fillMaxWidth().aspectRatio(16f / 9f))
+                            }
                             Text(media.title, style = MaterialTheme.typography.titleLarge, maxLines = 3,
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                             FlowRow(
