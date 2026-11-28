@@ -46,6 +46,31 @@ class BatchViewModelTest {
         assertEquals(listOf("My name", "Sample"), commands.titles)
         assertEquals(2, vm.state.value.rows.count { it.added })
     }
+    @Test fun `editing checked links blocks enqueue until the new links are checked`() = runTest(main.dispatcher) {
+        val commands = Commands()
+        val repo = object : MediaRepository {
+            override suspend fun analyze(url: String, onStage: (String) -> Unit) =
+                ResolveOutcome.Success(BatchFixture.media.copy(sourceUrl = url))
+        }
+        val vm = BatchViewModel(ResolveUrlUseCase(repo), ResolveSession(), commands)
+        vm.input("https://example.com/a")
+        vm.check()
+        advanceUntilIdle()
+
+        vm.input("https://example.com/new")
+        vm.download()
+        advanceUntilIdle()
+        assertFalse(vm.state.value.draftMatchesRows)
+        assertTrue(commands.titles.isEmpty())
+
+        vm.check()
+        advanceUntilIdle()
+        vm.download()
+        advanceUntilIdle()
+        assertEquals("https://example.com/new", vm.state.value.rows.single().url)
+        assertEquals(1, commands.titles.size)
+    }
+
     @Test fun `cancelled checks discard a late non cooperative result`() = runTest(main.dispatcher) {
         val repo = object : MediaRepository {
             override suspend fun analyze(url: String, onStage: (String) -> Unit): ResolveOutcome {
