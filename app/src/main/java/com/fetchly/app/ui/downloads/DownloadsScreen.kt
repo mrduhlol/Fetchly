@@ -111,7 +111,7 @@ private fun DownloadsContent(
     }
     LaunchedEffect(detailsFor?.id) {
         detailsFor?.takeIf { it.status == DownloadStatus.COMPLETED }?.let {
-            if (!EntryFiles.available(context, it)) missing = missing + it.id
+            missing = if (EntryFiles.available(context, it)) missing - it.id else missing + it.id
         }
     }
 
@@ -317,7 +317,7 @@ private fun ActiveCard(active: ActiveDownload, translucent: Boolean, enabled: Bo
             val percent = active.percent
             if (percent != null) {
                 Text("$percent% transferred · ${FormatSize.format(active.bytes).orEmpty()} of ${FormatSize.format(active.total).orEmpty()}",
-                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.alpha(if (paused) 0.45f else 1f))
+                    style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(6.dp))
             }
             if (percent != null) {
@@ -328,8 +328,7 @@ private fun ActiveCard(active: ActiveDownload, translucent: Boolean, enabled: Bo
                     trackColor = if (paused) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant,
                 )
             } else if (paused) {
-                Text("${FormatSize.format(active.bytes).orEmpty()} transferred", style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.alpha(0.45f))
+                Text("${FormatSize.format(active.bytes).orEmpty()} transferred", style = MaterialTheme.typography.bodySmall)
                 LinearProgressIndicator(progress = { 0f }, modifier = Modifier.fillMaxWidth().alpha(0.4f),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.18f))
