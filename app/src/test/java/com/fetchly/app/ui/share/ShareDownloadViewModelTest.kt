@@ -112,6 +112,23 @@ class ShareDownloadViewModelTest {
         runCurrent(); vm.check(second); advanceUntilIdle()
         assertEquals(second, vm.state.value.media?.sourceUrl)
     }
+    @Test fun `switching links resets both the video container and the selected format`() = runTest(main.dispatcher) {
+        val first = "https://example.com/first"
+        val second = "https://example.com/second"
+        val mkv = video.copy(id = "mkv", container = "mkv")
+        val outcome = ResolveOutcome.Success(media.copy(options = listOf(video, mkv)))
+        val vm = ShareDownloadViewModel("$first\n$second", resolver(outcome), Commands())
+        advanceUntilIdle()
+        vm.selectContainer("mkv")
+        assertEquals(mkv, vm.state.value.selected)
+
+        vm.check(second)
+        advanceUntilIdle()
+        assertEquals("mp4", vm.state.value.videoContainer)
+        assertEquals(video, vm.state.value.selected)
+        assertTrue(vm.state.value.canDownload)
+    }
+
     @Test fun `image original is downloadable without pretending to offer audio or video`() = runTest(main.dispatcher) {
         val file = video.copy(kind = QualityKind.FILE, id = "image", container = "webp")
         val vm = ShareDownloadViewModel(media.sourceUrl, resolver(ResolveOutcome.Success(media.copy(mediaType = MediaType.IMAGE, options = listOf(file)))), Commands())
