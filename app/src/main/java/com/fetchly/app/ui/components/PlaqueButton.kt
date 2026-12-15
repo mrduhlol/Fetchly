@@ -4,8 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.material3.*
-import androidx.compose.material3.OutlinedButton as MaterialOutlinedButton
 import androidx.compose.material3.FilledTonalButton as MaterialTonalButton
+import androidx.compose.material3.OutlinedButton as MaterialOutlinedButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -15,33 +15,36 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import com.fetchly.app.ui.theme.DisplayFontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.fetchly.app.ui.theme.ActionGoldEdge
-import com.fetchly.app.ui.theme.OnActionGold
+import com.fetchly.app.ui.theme.ActionStoneEdge
+import com.fetchly.app.ui.theme.AntiqueGold
+import com.fetchly.app.ui.theme.DisplayFontFamily
+import com.fetchly.app.ui.theme.Obsidian
 import kotlin.math.sqrt
 
 private val PlaqueShape = CutCornerShape(10.dp)
 
-/** Flat gold, clipped corners and an inset rule match the approved README plaque. */
+/** Ivory download plaque or black stone fetch action with an inset rule. */
 @Composable
 fun PlaqueButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    containerAlpha: Float = 1f,
+    obsidian: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) {
+    val ink = if (obsidian) AntiqueGold else FetchlyButtonColors.content
+    val stone = if (obsidian) Obsidian else FetchlyButtonColors.container
     Surface(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier.semantics { role = Role.Button },
         shape = PlaqueShape,
-        color = FetchlyButtonColors.container.copy(alpha = containerAlpha.coerceIn(0f, 1f) * if (enabled) 1f else 0.60f),
-        contentColor = FetchlyButtonColors.content.copy(alpha = if (enabled) 1f else 0.55f),
-        border = BorderStroke(1.dp, ActionGoldEdge.copy(alpha = if (enabled) 1f else 0.45f)),
+        color = stone.copy(alpha = if (enabled || obsidian) 1f else 0.60f),
+        contentColor = ink.copy(alpha = if (enabled) 1f else 0.55f),
+        border = BorderStroke(1.dp, (if (obsidian) ink else ActionStoneEdge).copy(alpha = if (enabled) 1f else 0.45f)),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
     ) {
@@ -65,7 +68,7 @@ fun PlaqueButton(
                         }
                         onDrawWithContent {
                             drawContent()
-                            drawPath(frame, OnActionGold.copy(alpha = if (enabled) 0.24f else 0.12f),
+                            drawPath(frame, ink.copy(alpha = if (enabled) 0.24f else 0.12f),
                                 style = Stroke(width = 0.75.dp.toPx()))
                         }
                     }.padding(horizontal = 20.dp, vertical = 12.dp),
@@ -77,18 +80,18 @@ fun PlaqueButton(
     }
 }
 
-/** Secondary controls share the silhouette without competing with the gold primary action. */
+/** Secondary controls share the silhouette without competing with the ivory primary action. */
 @Composable
 fun PlaqueOutlinedButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    colors: ButtonColors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+    colors: ButtonColors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.secondary),
     content: @Composable RowScope.() -> Unit,
 ) {
-    MaterialOutlinedButton(onClick = onClick, modifier = modifier, enabled = enabled,
+    MaterialOutlinedButton(onClick = onClick, modifier = modifier.heightIn(min = 48.dp), enabled = enabled,
         shape = PlaqueShape, colors = colors,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = if (enabled) 1f else 0.38f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = if (enabled) 1f else 0.38f)),
         content = content)
 }
 
@@ -99,7 +102,7 @@ fun PlaqueTonalButton(
     enabled: Boolean = true,
     content: @Composable RowScope.() -> Unit,
 ) {
-    MaterialTonalButton(onClick = onClick, modifier = modifier, enabled = enabled,
+    MaterialTonalButton(onClick = onClick, modifier = modifier.heightIn(min = 48.dp), enabled = enabled,
         shape = PlaqueShape, border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
         content = content)
 }

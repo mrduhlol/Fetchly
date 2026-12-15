@@ -8,7 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -197,7 +197,7 @@ private fun FetchlyNavigationDock(route: String?, onNavigate: (String) -> Unit) 
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                 .widthIn(max = 600.dp)
                 .fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = CutCornerShape(5.dp),
             color = colors.surfaceContainerLow,
             border = BorderStroke(0.5.dp, colors.outlineVariant),
         ) {

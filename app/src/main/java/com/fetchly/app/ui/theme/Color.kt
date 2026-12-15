@@ -2,22 +2,26 @@ package com.fetchly.app.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Modern Hellenic: warm neutrals, ivory actions, restrained antique gold.
+// Obsidian Olympus
+val Obsidian = Color(0xFF0B0B0B)
+val AntiqueGold = Color(0xFFD4AF37)
+val Ivory = Color(0xFFF2EBDD)
+val Bronze = Color(0xFFB87333)
 // Material 3 roles, hand-tuned; no dynamic color so the brand stays stable.
 
 // Dark
-val DarkPrimary = Color(0xFFF3E5D0)
+val DarkPrimary = Ivory
 val DarkOnPrimary = Color(0xFF211C16)
 val DarkPrimaryContainer = Color(0xFF4B3B28)
 val DarkOnPrimaryContainer = Color(0xFFF4DFC0)
-val DarkSecondary = Color(0xFFD6BB92)
+val DarkSecondary = AntiqueGold
 val DarkOnSecondary = Color(0xFF292116)
 val DarkSecondaryContainer = Color(0xFF393027)
 val DarkOnSecondaryContainer = Color(0xFFECDCC6)
-val DarkBackground = Color(0xFF101010)
-val DarkOnBackground = Color(0xFFF4EEE5)
-val DarkSurface = Color(0xFF101010)
-val DarkOnSurface = Color(0xFFF4EEE5)
+val DarkBackground = Obsidian
+val DarkOnBackground = Ivory
+val DarkSurface = Obsidian
+val DarkOnSurface = Ivory
 val DarkSurfaceVariant = Color(0xFF383531)
 val DarkOnSurfaceVariant = Color(0xFFC9C1B6)
 val DarkOutline = Color(0xFF938A7E)
@@ -47,7 +51,7 @@ val LightOnError = Color(0xFFFFFFFF)
 val LightErrorContainer = Color(0xFFFFDAD6)
 val LightOnErrorContainer = Color(0xFF410002)
 
-// Shared plaque actions match the approved gold download button.
-val ActionGold = Color(0xFFD9B873)
-val OnActionGold = Color(0xFF282116)
-val ActionGoldEdge = Color(0xFF765A31)
+// Ivory download plaques in both themes.
+val ActionStone = Ivory
+val OnActionStone = Obsidian
+val ActionStoneEdge = Bronze

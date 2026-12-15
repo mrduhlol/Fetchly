@@ -1,7 +1,7 @@
 package com.fetchly.app.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.material3.Shapes
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -91,11 +91,11 @@ fun FetchlyTheme(
             colorScheme = if (darkTheme) DarkColors else LightColors,
             typography = Typography,
             shapes = Shapes(
-                extraSmall = RoundedCornerShape(8.dp),
-                small = RoundedCornerShape(12.dp),
-                medium = RoundedCornerShape(16.dp),
-                large = RoundedCornerShape(24.dp),
-                extraLarge = RoundedCornerShape(32.dp),
+                extraSmall = CutCornerShape(2.dp),
+                small = CutCornerShape(4.dp),
+                medium = CutCornerShape(5.dp),
+                large = CutCornerShape(8.dp),
+                extraLarge = CutCornerShape(10.dp),
             ),
             content = content,
         )

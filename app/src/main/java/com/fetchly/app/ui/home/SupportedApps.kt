@@ -2,6 +2,7 @@ package com.fetchly.app.ui.home
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -10,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.fetchly.app.ui.components.PlatformIcon
+import com.fetchly.app.ui.components.medallion
 
 @Composable
 internal fun SupportedApps() {
@@ -29,8 +31,8 @@ internal fun SupportedApps() {
                                 Box(
                                     modifier = Modifier.size(58.dp).background(
                                         MaterialTheme.colorScheme.surfaceContainerLow,
-                                        MaterialTheme.shapes.medium,
-                                    ),
+                                        CircleShape,
+                                    ).medallion(MaterialTheme.colorScheme.secondary, 28.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     PlatformIcon(

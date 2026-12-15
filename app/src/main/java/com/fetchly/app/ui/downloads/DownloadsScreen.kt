@@ -18,7 +18,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -284,7 +284,7 @@ private fun ActiveCard(active: ActiveDownload, translucent: Boolean, enabled: Bo
     val paused = active.entry.status == DownloadStatus.PAUSED
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = CutCornerShape(4.dp),
         border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
         color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (translucent) 0.72f else 1f),
     ) {
@@ -352,7 +352,7 @@ private fun HistoryRow(
     Surface(
         onClick = onOpenDetails,
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = CutCornerShape(4.dp),
         border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
         color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (translucent) 0.72f else 1f),
     ) {
