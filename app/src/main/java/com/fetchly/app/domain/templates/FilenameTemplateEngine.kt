@@ -153,7 +153,12 @@ class FilenameTemplateEngine(
         }
 
         val cleaned = cleanupEmptyArtifacts(substituted)
-        return sanitizeFilename(cleaned, maxChars = maxChars, maxBytes = maxBytes)
+        val withFallback = if (cleanExt.isNotEmpty() && cleaned == ".$cleanExt") {
+            "download.$cleanExt"
+        } else {
+            cleaned
+        }
+        return sanitizeFilename(withFallback, maxChars = maxChars, maxBytes = maxBytes)
     }
 
     /**
