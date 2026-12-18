@@ -285,7 +285,12 @@ class FilenameTemplateEngine(
         result = result.replace(REPEATED_UNDERSCORE_REGEX, "_")
         result = result.replace(WHITESPACE_REGEX, " ")
         // Trim dangling leading/trailing separators around the base name
-        val (base, ext) = splitBaseAndExtension(result.trim())
+        val trimmed = result.trim()
+        val (base, ext) = if (trimmed.startsWith('.') && trimmed.length > 1 && trimmed.indexOf('.', 1) == -1 && !trimmed.any { it.isWhitespace() }) {
+            "" to trimmed.substring(1)
+        } else {
+            splitBaseAndExtension(trimmed)
+        }
         val cleanedBase = base.trim { it == ' ' || it == '-' || it == '_' || it == '.' }
         return if (ext.isNotEmpty()) "$cleanedBase.$ext" else cleanedBase
     }
