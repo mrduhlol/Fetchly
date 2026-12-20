@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fetchly.app.domain.model.ThemeChoice
+import com.fetchly.app.standby.StandbyService
 import com.fetchly.app.ui.share.ShareDownloadScreen
 import com.fetchly.app.ui.share.ShareDownloadViewModel
 import com.fetchly.app.ui.theme.FetchlyAppTheme
@@ -38,6 +39,7 @@ class ShareDownloadActivity : ComponentActivity() {
         val width = (resources.configuration.screenWidthDp - 32).coerceIn(240, 400)
         window.setLayout((width * resources.displayMetrics.density).toInt(), WindowManager.LayoutParams.WRAP_CONTENT)
         val graph = (application as FetchlyApp).graph
+        StandbyService.touch(this)
         val sharedText = readSharedText(intent)
         if (BuildConfig.IS_LITE) {
             setContent { EditionUi.Share(graph, sharedText, { action -> startDownload(action) }, { finish() }) }
