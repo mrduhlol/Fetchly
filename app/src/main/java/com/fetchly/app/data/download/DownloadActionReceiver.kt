@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Handles the two buttons on download notifications. Not exported: only the
@@ -21,16 +22,19 @@ class DownloadActionReceiver : BroadcastReceiver() {
             ?.takeIf { it.isNotBlank() }
             ?: return
         val action = intent.action ?: return
+        if (action !in setOf(ACTION_CANCEL, ACTION_PAUSE, ACTION_RETRY)) return
         val queue = (context.applicationContext as? FetchlyApp)?.graph?.queue ?: return
 
         // onReceive must return fast; the queue work runs on a background scope.
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                when (action) {
-                    ACTION_CANCEL -> queue.cancel(downloadId)
-                    ACTION_PAUSE -> queue.pause(downloadId)
-                    ACTION_RETRY -> queue.retry(downloadId)
+                withTimeoutOrNull(BROADCAST_TIMEOUT_MS) {
+                    when (action) {
+                        ACTION_CANCEL -> queue.cancel(downloadId)
+                        ACTION_PAUSE -> queue.pause(downloadId)
+                        ACTION_RETRY -> queue.retry(downloadId)
+                    }
                 }
             } finally {
                 pending.finish()
@@ -43,5 +47,6 @@ class DownloadActionReceiver : BroadcastReceiver() {
         const val ACTION_CANCEL = "com.fetchly.app.action.CANCEL_DOWNLOAD"
         const val ACTION_RETRY = "com.fetchly.app.action.RETRY_DOWNLOAD"
         const val EXTRA_DOWNLOAD_ID = "download_id"
+        private const val BROADCAST_TIMEOUT_MS = 8_000L
     }
 }
