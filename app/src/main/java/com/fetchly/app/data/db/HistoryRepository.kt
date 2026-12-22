@@ -142,25 +142,33 @@ internal object Signatures {
         return array.toString()
     }
 
-    /** Last-known URLs by format id — a cache that a retry may refresh. */
+    /** Last-known URLs stored positionally — a cache that a retry may refresh. */
     fun encodeUrls(streams: List<StreamRef>): String {
-        val urls = JSONObject()
-        streams.forEach { urls.put(it.formatId, it.url) }
+        val urls = JSONArray()
+        streams.forEach { urls.put(it.url) }
         return urls.toString()
     }
 
     fun decode(signatureJson: String?, urlsJson: String?): List<StreamRef> {
         val raw = signatureJson?.takeIf { it.isNotBlank() } ?: return emptyList()
-        val urls = urlsJson?.takeIf { it.isNotBlank() }
-            ?.let { runCatching { JSONObject(it) }.getOrNull() }
+        val trimmedUrls = urlsJson?.trim()?.takeIf { it.isNotEmpty() }
+        val urlArray = trimmedUrls?.takeIf { it.startsWith("[") }
+            ?.let { runCatching { JSONArray(it) }.getOrNull() }
+        val urlObject = if (urlArray == null && trimmedUrls != null) {
+            runCatching { JSONObject(trimmedUrls) }.getOrNull()
+        } else null
         return runCatching {
             val array = JSONArray(raw)
             (0 until array.length()).mapNotNull { index ->
                 val entry = array.optJSONObject(index) ?: return@mapNotNull null
                 val formatId = entry.optString("formatId", "")
+                val url = when {
+                    urlArray != null -> (urlArray.opt(index) as? String).orEmpty()
+                    else -> (urlObject?.opt(formatId) as? String).orEmpty()
+                }
                 StreamRef(
                     formatId = formatId,
-                    url = (urls?.opt(formatId) as? String).orEmpty(),
+                    url = url,
                     ext = entry.optString("ext", ""),
                     vcodec = entry.optString("vcodec", "none"),
                     acodec = entry.optString("acodec", "none"),
