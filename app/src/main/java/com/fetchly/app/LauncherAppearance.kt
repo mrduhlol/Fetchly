@@ -18,7 +18,7 @@ import kotlinx.coroutines.launch
 internal class LauncherAppearance(private val app: FetchlyApp) : Application.ActivityLifecycleCallbacks {
     private val handler = Handler(Looper.getMainLooper())
     private var visibleActivities = 0
-    private var choice = ThemeChoice.SYSTEM
+    private var choice: ThemeChoice? = null
     private val applyPending = Runnable {
         if (visibleActivities == 0) applyIcon()
     }
@@ -31,7 +31,8 @@ internal class LauncherAppearance(private val app: FetchlyApp) : Application.Act
     }
 
     private fun applyIcon() {
-        val light = when (choice) {
+        val currentChoice = choice ?: return
+        val light = when (currentChoice) {
             ThemeChoice.LIGHT -> true
             ThemeChoice.DARK -> false
             ThemeChoice.SYSTEM -> app.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK != Configuration.UI_MODE_NIGHT_YES
@@ -39,12 +40,19 @@ internal class LauncherAppearance(private val app: FetchlyApp) : Application.Act
         val manager = app.packageManager
         val selected = ComponentName(app, "${MainActivity::class.java.name}${if (light) "Light" else "Dark"}")
         val other = ComponentName(app, "${MainActivity::class.java.name}${if (light) "Dark" else "Light"}")
+        val selectedState = manager.getComponentEnabledSetting(selected)
+        val selectedAlreadyEnabled = selectedState == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+            (!light && selectedState == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
         // Enable first so there is always a launcher entry. Never kill the process or downloads.
-        if (manager.getComponentEnabledSetting(selected) != PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
-            manager.setComponentEnabledSetting(selected, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
+        if (!selectedAlreadyEnabled) {
+            runCatching {
+                manager.setComponentEnabledSetting(selected, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
+            }
         }
         if (manager.getComponentEnabledSetting(other) != PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
-            manager.setComponentEnabledSetting(other, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+            runCatching {
+                manager.setComponentEnabledSetting(other, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+            }
         }
     }
 
