@@ -99,7 +99,7 @@ fun ResultScreen(
                     item {
                         OutlinedTextField(state.outputTitle, viewModel::rename, label = { Text("File name") },
                             enabled = !state.enqueuing, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        state.selected?.let { Text(com.fetchly.app.domain.util.Filenames.displayName(state.outputTitle, it), style = MaterialTheme.typography.bodySmall) }
+                        state.selected?.let { Text(com.fetchly.app.domain.util.Filenames.displayName(state.outputTitle.ifBlank { media.title }, it), style = MaterialTheme.typography.bodySmall) }
                     }
                     if (media.options.isEmpty()) {
                         item { Text("No downloadable formats were returned for this link.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
