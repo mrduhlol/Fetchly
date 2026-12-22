@@ -24,9 +24,8 @@ object Filenames {
     fun sanitize(title: String): String {
         val cleaned = WHITESPACE
             .replace(ILLEGAL.replace(title, " "), " ")
-            .trim()
-            .trim('.')
-        val stem = clip(cleaned, MAX_STEM_LENGTH, 180).trim().trim('.')
+            .trim { it.isWhitespace() || it == '.' }
+        val stem = clip(cleaned, MAX_STEM_LENGTH, 180).trim { it.isWhitespace() || it == '.' }
         return stem.ifEmpty { FALLBACK_STEM }
     }
 
@@ -35,7 +34,7 @@ object Filenames {
         displayName(title, option.label, option.container)
 
     fun displayName(title: String, label: String, container: String): String {
-        val cleanLabel = clip(sanitize(label), 40, 60)
+        val cleanLabel = clip(sanitize(label), 40, 60).trim()
         val ext = container.trim().lowercase(Locale.US).trimStart('.').takeIf { it.matches(Regex("[a-z0-9]{1,10}")) } ?: "bin"
         return "${sanitize(title)} [$cleanLabel].$ext"
     }
