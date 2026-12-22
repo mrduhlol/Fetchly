@@ -117,7 +117,15 @@ class DownloadQueue(
         if (deleteFile) {
             // MediaStore deletion is a ContentResolver call: never on Main.
             withContext(Dispatchers.IO) {
-                entry.outputUri?.let { MediaStorePublisher.delete(context, it, reportFailure = true) }
+                entry.outputUri?.let {
+                    try {
+                        MediaStorePublisher.delete(context, it, reportFailure = true)
+                    } catch (_: SecurityException) {
+                        // Unowned or stale restored URI must not block row and scratch cleanup.
+                    } catch (_: IllegalArgumentException) {
+                        // Malformed or stale URI must not block row and scratch cleanup.
+                    }
+                }
             }
         }
         history.delete(id)
