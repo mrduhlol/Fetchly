@@ -14,7 +14,7 @@ enum class BatchQuality(val label: String) {
         return candidates.filter { option ->
             (option.streams.mapNotNull { it.height }.maxOrNull() ?: 0) <= cap
         }.sortedWith(compareByDescending<QualityOption> { it.streams.mapNotNull { s -> s.height }.maxOrNull() ?: 0 }
-            .thenByDescending { it.streams.mapNotNull { s -> s.languagePreference }.maxOrNull() ?: 0 }
+            .thenByDescending { it.streams.mapNotNull { s -> s.languagePreference }.maxOrNull() ?: -1 }
             .thenByDescending { it.streams.mapNotNull { s -> s.abr }.maxOrNull() ?: 0 }).firstOrNull()
     }
 }
