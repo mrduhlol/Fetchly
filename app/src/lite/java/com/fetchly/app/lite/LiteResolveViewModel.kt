@@ -32,7 +32,7 @@ object LiteFormats {
             audio.copy(id = "lite-mp3-$rate", label = "$rate kb/s", kind = QualityKind.AUDIO,
                 container = "mp3", needsMerge = true,
                 sizeBytes = media.durationSeconds?.let { it * rate * 125L },
-                sizeIsEstimate = true)
+                streams = audio.streams.map { it.copy(sizeIsEstimate = true) })
         }
     }
 }
