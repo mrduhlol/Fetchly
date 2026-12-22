@@ -1,11 +1,12 @@
 package com.fetchly.app.data.net.preflight
 
-import com.fetchly.app.data.net.isPrivateAddress
+import com.fetchly.app.data.net.PublicOnlyDns
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.InetAddress
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import okhttp3.OkHttpClient
+import okhttp3.Request
 
 data class PreflightResult(
     val finalUrl: String,
@@ -80,6 +81,10 @@ class LinkPreflightProbe(
                 if (end - entry.storedAt >= ttlMs) cache.remove(key, entry)
             }
             cache[url] = Entry(result, end)
+            while (cache.size > MAX_CACHE_SIZE) {
+                val oldestKey = cache.entries.minByOrNull { it.value.storedAt }?.key ?: break
+                cache.remove(oldestKey)
+            }
         }
         return result
     }
@@ -91,39 +96,46 @@ class LinkPreflightProbe(
     fun clear() = cache.clear()
 
     private companion object {
+        const val MAX_CACHE_SIZE = 128
         val CONTENT_RANGE = Regex("""bytes +[0-9]+-[0-9]+/([0-9]+)""", RegexOption.IGNORE_CASE)
         val STRONG_ETAG = Regex("\"[^\u0000-\u0020\"\u007f]*\"")
     }
 }
 
 private object HttpPreflightTransport : PreflightTransport {
+    private val client = OkHttpClient.Builder()
+        .dns(PublicOnlyDns)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .build()
+
     override fun execute(url: String, method: String, headers: Map<String, String>): PreflightResponse {
         var target = URL(url)
         repeat(6) {
-            require(target.protocol == "https" || target.protocol == "http")
-            require(target.host.isNotBlank())
-            if (InetAddress.getAllByName(target.host).any(::isPrivateAddress)) {
-                throw IOException("Private address blocked")
+            if (target.protocol != "https" && target.protocol != "http") {
+                throw IOException("Unsupported protocol: ${target.protocol}")
             }
-            val connection = target.openConnection() as HttpURLConnection
-            try {
-                connection.instanceFollowRedirects = false
-                connection.connectTimeout = 5_000
-                connection.readTimeout = 5_000
-                connection.requestMethod = method
-                headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
-                val status = connection.responseCode
-                val location = connection.getHeaderField("Location")
-                if (status in listOf(301, 302, 303, 307, 308) && location != null) {
+            if (target.host.isBlank()) {
+                throw IOException("Blank host")
+            }
+            val request = Request.Builder()
+                .url(target.toString())
+                .method(method, null)
+                .apply { headers.forEach { (name, value) -> header(name, value) } }
+                .build()
+            client.newCall(request).execute().use { response ->
+                val status = response.code
+                val location = response.header("Location")?.trim()
+                if (status in listOf(301, 302, 303, 307, 308) && !location.isNullOrBlank()) {
                     target = URL(target, location)
                 } else {
-                    val fields = connection.headerFields.mapNotNull { (name, values) ->
-                        if (name == null) null else name to values.joinToString(", ")
-                    }.toMap()
+                    val fields = response.headers.names().associateWith { name ->
+                        response.headers.values(name).joinToString(", ")
+                    }
                     return PreflightResponse(target.toString(), status, fields)
                 }
-            } finally {
-                connection.disconnect()
             }
         }
         throw IOException("Too many redirects")
