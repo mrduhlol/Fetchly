@@ -33,6 +33,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.rememberNavController
 import com.fetchly.app.data.AppGraph
 import com.fetchly.app.domain.model.ThemeChoice
+import com.fetchly.app.domain.security.UrlSecurity
 import com.fetchly.app.ui.navigation.FetchlyNav
 import com.fetchly.app.ui.navigation.Routes
 import com.fetchly.app.ui.theme.FetchlyAppTheme
@@ -129,7 +130,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         val pending = if (BuildConfig.IS_LITE) graph.incoming.text.value else pendingViewLink
-        outState.putString(STATE_PENDING_VIEW_LINK, pending)
+        outState.putString(STATE_PENDING_VIEW_LINK, pending?.take(UrlSecurity.MAX_URL_LENGTH))
     }
 
     private fun redirectSharedIntent(incoming: Intent?, finishMain: Boolean = false): Boolean {
