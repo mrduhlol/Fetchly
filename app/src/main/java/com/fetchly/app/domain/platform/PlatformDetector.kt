@@ -58,7 +58,7 @@ object PlatformDetector {
         host == domain || host.endsWith(".$domain")
 
     private fun hostOf(url: String): String =
-        runCatching { URI(url).host?.lowercase()?.removePrefix("www.") }.getOrNull().orEmpty()
+        runCatching { URI(url).host?.lowercase()?.removeSuffix(".")?.removePrefix("www.") }.getOrNull().orEmpty()
 
     private fun hasMediaExtension(url: String): Boolean {
         val path = runCatching { URI(url).path }.getOrNull().orEmpty()
