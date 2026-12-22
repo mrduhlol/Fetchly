@@ -61,6 +61,7 @@ object UrlSecurity {
         } else {
             hostPort.substringBefore(':')
         }
+        if (host.contains('%')) return null
         return host.ifEmpty { null }
     }
 
@@ -99,12 +100,19 @@ object UrlSecurity {
 
     private fun trimJunk(raw: String): String {
         var candidate = raw
-        while (candidate.isNotEmpty() &&
-            (candidate.last() in TRAILING_JUNK || candidate.last().code > 127)
-        ) {
+        while (candidate.isNotEmpty() && isTrailingJunk(candidate.last())) {
             candidate = candidate.dropLast(1)
         }
         return candidate
+    }
+
+    private fun isTrailingJunk(ch: Char): Boolean {
+        if (ch in TRAILING_JUNK) return true
+        val type = Character.getType(ch)
+        return type == Character.OTHER_SYMBOL.toInt() ||
+            type == Character.END_PUNCTUATION.toInt() ||
+            type == Character.FINAL_QUOTE_PUNCTUATION.toInt() ||
+            type == Character.OTHER_PUNCTUATION.toInt()
     }
 
     /**
@@ -127,11 +135,16 @@ object UrlSecurity {
     private fun isPrivateIpv4(value: Long): Boolean {
         val a = ((value shr 24) and 0xFF).toInt()
         val b = ((value shr 16) and 0xFF).toInt()
+        val c = ((value shr 8) and 0xFF).toInt()
+        val d = (value and 0xFF).toInt()
         return a == 0 || a == 10 || a == 127 ||
             (a == 192 && b == 168) ||
             (a == 172 && b in 16..31) ||
             (a == 169 && b == 254) ||
-            (a == 100 && b in 64..127)
+            (a == 100 && b in 64..127) ||
+            a in 224..239 || // 224.0.0.0/4 multicast
+            a >= 240 || // 240.0.0.0/4 reserved
+            (a == 255 && b == 255 && c == 255 && d == 255)
     }
 
     /**
@@ -149,7 +162,7 @@ object UrlSecurity {
             val bits = if (isLast) 8 * (4 - index) else 8
             val max = if (bits >= 32) 0xFFFF_FFFFL else (1L shl bits) - 1
             val parsed = parseIpv4Part(part) ?: return null
-            if (parsed > max) return null
+            if (parsed < 0 || parsed > max) return null
             value = (value shl bits) or parsed
         }
         return value
@@ -157,23 +170,56 @@ object UrlSecurity {
 
     private fun parseIpv4Part(part: String): Long? {
         if (part.isEmpty()) return null
-        return when {
+        val value = when {
             part.startsWith("0x") || part.startsWith("0X") ->
                 part.drop(2).takeIf { it.isNotEmpty() }?.toLongOrNull(16)
             part.length > 1 && part.startsWith("0") -> part.drop(1).toLongOrNull(8)
             else -> part.toLongOrNull()
         }
+        return value?.takeIf { it >= 0 }
     }
 
     private fun isPrivateIpv6(host: String): Boolean {
-        val hextets = expandIpv6(host) ?: return false
+        val hextets = expandIpv6(host) ?: return true
         val first = hextets[0]
         if ((first and 0xFE00) == 0xFC00) return true // fc00::/7 unique local
         if ((first and 0xFFC0) == 0xFE80) return true // fe80::/10 link local
+        if ((first and 0xFFC0) == 0xFEC0) return true // fec0::/10 deprecated site-local
+        if ((first and 0xFF00) == 0xFF00) return true // ff00::/8 multicast
         if (hextets.all { it == 0 }) return true // ::
         if (hextets.take(7).all { it == 0 } && hextets[7] == 1) return true // ::1
-        if (hextets.take(5).all { it == 0 } && hextets[5] == 0xFFFF) { // ::ffff:a.b.c.d
+        // ::a.b.c.d (IPv4-compatible)
+        if (hextets.take(6).all { it == 0 }) {
             val mapped = (hextets[6].toLong() shl 16) or hextets[7].toLong()
+            return isPrivateIpv4(mapped)
+        }
+        // ::ffff:a.b.c.d (IPv4-mapped)
+        if (hextets.take(5).all { it == 0 } && hextets[5] == 0xFFFF) {
+            val mapped = (hextets[6].toLong() shl 16) or hextets[7].toLong()
+            return isPrivateIpv4(mapped)
+        }
+        // ::ffff:0:a.b.c.d (IPv4-translated)
+        if (hextets.take(4).all { it == 0 } && hextets[4] == 0xFFFF && hextets[5] == 0) {
+            val mapped = (hextets[6].toLong() shl 16) or hextets[7].toLong()
+            return isPrivateIpv4(mapped)
+        }
+        // 64:ff9b::/96 (NAT64 well-known)
+        if (hextets[0] == 0x0064 && hextets[1] == 0xFF9B && hextets.subList(2, 6).all { it == 0 }) {
+            val mapped = (hextets[6].toLong() shl 16) or hextets[7].toLong()
+            return isPrivateIpv4(mapped)
+        }
+        // 64:ff9b:1::/48 (NAT64 local-use)
+        if (hextets[0] == 0x0064 && hextets[1] == 0xFF9B && hextets[2] == 0x0001) {
+            return true
+        }
+        // 2002::/16 (6to4)
+        if (hextets[0] == 0x2002) {
+            val mapped = (hextets[1].toLong() shl 16) or hextets[2].toLong()
+            return isPrivateIpv4(mapped)
+        }
+        // 2001:0000::/32 (Teredo — client IPv4 is bitwise-inverted in hextets 6..7)
+        if (hextets[0] == 0x2001 && hextets[1] == 0x0000) {
+            val mapped = ((hextets[6] xor 0xFFFF).toLong() shl 16) or (hextets[7] xor 0xFFFF).toLong()
             return isPrivateIpv4(mapped)
         }
         return false
