@@ -39,10 +39,20 @@ class SignaturesTest {
     }
 
     @Test
-    fun `urls are rejoined by format id, not by position`() {
-        val urls = Signatures.encodeUrls(streams.reversed())
+    fun `legacy json object urls are rejoined by format id`() {
+        val urls = """{"140":"https://cdn.example.invalid/140","137":"https://cdn.example.invalid/137"}"""
         val decoded = Signatures.decode(Signatures.encodeSignature(streams), urls)
         assertEquals(streams, decoded)
+    }
+
+    @Test
+    fun `duplicate format ids preserve distinct positional urls`() {
+        val photos = listOf(
+            streams[0].copy(formatId = "direct", url = "https://pbs.twimg.com/media/one.jpg"),
+            streams[0].copy(formatId = "direct", url = "https://pbs.twimg.com/media/two.jpg"),
+        )
+        val decoded = Signatures.decode(Signatures.encodeSignature(photos), Signatures.encodeUrls(photos))
+        assertEquals(photos, decoded)
     }
 
     @Test
