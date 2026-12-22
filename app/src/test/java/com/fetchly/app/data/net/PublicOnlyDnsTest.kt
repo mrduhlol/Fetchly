@@ -20,6 +20,14 @@ class PublicOnlyDnsTest {
         assertTrue(isPrivateAddress(addressOf("::1")))
         assertTrue(isPrivateAddress(addressOf("fd00::1")))
         assertTrue(isPrivateAddress(addressOf("fe80::1")))
+        assertTrue(isPrivateAddress(addressOf("100.64.0.1")))
+        assertTrue(isPrivateAddress(addressOf("0.1.2.3")))
+        assertTrue(isPrivateAddress(addressOf("240.0.0.1")))
+        assertTrue(isPrivateAddress(addressOf("255.255.255.255")))
+        assertTrue(isPrivateAddress(addressOf("ff02::1")))
+        assertTrue(isPrivateAddress(addressOf("fec0::1")))
+        assertTrue(isPrivateAddress(addressOf("64:ff9b::127.0.0.1")))
+        assertTrue(isPrivateAddress(addressOf("2002:7f00:0001::")))
     }
 
     @Test
