@@ -93,8 +93,12 @@ private fun DownloadsContent(
     val history = if (libraryOnly) state.history.filter { it.status == DownloadStatus.COMPLETED } else state.history
     val library = DownloadLibrary.filter(history, query, LibraryFilter.valueOf(filterName))
     val context = LocalContext.current
-    var detailsFor by remember { mutableStateOf<HistoryEntry?>(null) }
-    var deleteFor by remember { mutableStateOf<HistoryEntry?>(null) }
+    var detailsForId by remember { mutableStateOf<String?>(null) }
+    var deleteForId by remember { mutableStateOf<String?>(null) }
+    val detailsFor = detailsForId?.let { id -> state.history.firstOrNull { it.id == id } }
+    val deleteFor = deleteForId?.let { id -> state.history.firstOrNull { it.id == id } }
+    LaunchedEffect(detailsForId, detailsFor) { if (detailsForId != null && detailsFor == null) detailsForId = null }
+    LaunchedEffect(deleteForId, deleteFor) { if (deleteForId != null && deleteFor == null) deleteForId = null }
 
     val busy by viewModel.busyIds.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -187,7 +191,7 @@ private fun DownloadsContent(
                     HistoryRow(
                         entry = entry,
                         translucent = premiumBackground,
-                        onOpenDetails = { detailsFor = entry },
+                        onOpenDetails = { detailsForId = entry.id },
                         onRetry = { viewModel.retry(entry.id) },
                         onOpen = { openFile(entry) },
                         enabled = entry.id !in busy,
@@ -204,40 +208,40 @@ private fun DownloadsContent(
     detailsFor?.let { entry ->
         MediaDetailsSheet(
             entry = entry,
-            onDismiss = { detailsFor = null },
+            onDismiss = { detailsForId = null },
             onOpen = { openFile(entry) },
             onShare = { openFile(entry, share = true) },
             onRetry = {
                 viewModel.retry(entry.id)
-                detailsFor = null
+                detailsForId = null
             },
             onDelete = {
-                deleteFor = entry
-                detailsFor = null
+                deleteForId = entry.id
+                detailsForId = null
             },
             fileAvailable = entry.outputUri != null && entry.id !in missing,
-            onOpenSettings = { detailsFor = null; onOpenSettings() },
-            onChooseFormat = { detailsFor = null; onChooseFormat(entry.sourceUrl) },
+            onOpenSettings = { detailsForId = null; onOpenSettings() },
+            onChooseFormat = { detailsForId = null; onChooseFormat(entry.sourceUrl) },
         )
     }
 
     deleteFor?.let { entry ->
         AlertDialog(
-            onDismissRequest = { deleteFor = null },
+            onDismissRequest = { deleteForId = null },
             title = { Text("Delete this download?") },
             text = { Text("The file is also removed from your media library.") },
             confirmButton = {
                 TextButton(
                     onClick = {
                         viewModel.delete(entry.id, deleteFile = true)
-                        deleteFor = null
+                        deleteForId = null
                     },
                 ) {
                     Text("Delete")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deleteFor = null }) {
+                TextButton(onClick = { deleteForId = null }) {
                     Text("Cancel")
                 }
             },
@@ -389,7 +393,7 @@ private fun HistoryRow(
             if (entry.status == DownloadStatus.FAILED || entry.status == DownloadStatus.CANCELLED || entry.status == DownloadStatus.PAUSED) {
                 TextButton(onClick = onRetry, enabled = enabled) { Text(if (entry.status == DownloadStatus.PAUSED) "Resume" else "Retry") }
             } else if (entry.status == DownloadStatus.COMPLETED) {
-                TextButton(onClick = onOpen) { Text("Open file") }
+                TextButton(onClick = onOpen, enabled = enabled) { Text("Open file") }
             }
         }
     }
