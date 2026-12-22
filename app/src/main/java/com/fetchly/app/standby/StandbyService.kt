@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Keeps the Fetchly process and its in-process Chaquopy/yt-dlp engine warm in
@@ -38,15 +39,18 @@ import kotlinx.coroutines.launch
  */
 class StandbyService : Service() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var idleJob: Job? = null
+    private var lastStartId: Int = 0
+    private var timerGeneration: Long = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         when (intent?.action) {
             ACTION_STOP -> {
-                stopStandby()
+                stopStandby(startId)
                 return START_NOT_STICKY
             }
             ACTION_TOUCH -> {
@@ -63,23 +67,30 @@ class StandbyService : Service() {
         }
         ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), fgsType)
 
+        if (!desiredActive.get()) {
+            stopStandby(startId)
+            return START_NOT_STICKY
+        }
+
         _isActive.value = true
         syncTile()
         resetIdleTimer()
 
         val graph = (application as FetchlyApp).graph
-        scope.launch { graph.engine.warmUp() }
+        scope.launch(Dispatchers.IO) { graph.engine.warmUp() }
 
         return START_NOT_STICKY
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        stopStandby()
+        stopStandby(startId)
     }
 
     override fun onDestroy() {
+        timerGeneration++
         idleJob?.cancel()
         scope.cancel()
+        desiredActive.set(false)
         if (_isActive.value) {
             _isActive.value = false
             syncTile()
@@ -89,18 +100,28 @@ class StandbyService : Service() {
 
     private fun resetIdleTimer() {
         idleJob?.cancel()
+        val gen = ++timerGeneration
+        val startId = lastStartId
         idleJob = scope.launch {
             delay(IDLE_TIMEOUT_MS)
-            stopStandby()
+            if (gen == timerGeneration) {
+                stopStandby(startId)
+            }
         }
     }
 
-    private fun stopStandby() {
+    private fun stopStandby(startId: Int = lastStartId) {
+        timerGeneration++
         idleJob?.cancel()
+        desiredActive.set(false)
         _isActive.value = false
         syncTile()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        if (startId > 0) {
+            stopSelfResult(startId)
+        } else {
+            stopSelf()
+        }
     }
 
     private fun syncTile() {
@@ -149,6 +170,7 @@ class StandbyService : Service() {
         private const val ACTION_STOP = "com.fetchly.app.standby.STOP"
         private const val ACTION_TOUCH = "com.fetchly.app.standby.TOUCH"
 
+        private val desiredActive = AtomicBoolean(false)
         private val _isActive = MutableStateFlow(false)
         val isActive: StateFlow<Boolean> = _isActive.asStateFlow()
 
@@ -167,15 +189,19 @@ class StandbyService : Service() {
             manager.createNotificationChannel(channel)
         }
 
-        fun start(context: Context) {
+        fun start(context: Context): Boolean {
+            desiredActive.set(true)
             val intent = Intent(context, StandbyService::class.java).setAction(ACTION_START)
-            ContextCompat.startForegroundService(context, intent)
+            val ok = runCatching { ContextCompat.startForegroundService(context, intent) }.isSuccess
+            if (!ok) desiredActive.set(false)
+            return ok
         }
 
-        fun stop(context: Context) {
-            if (!_isActive.value) return
+        fun stop(context: Context): Boolean {
+            desiredActive.set(false)
+            if (!_isActive.value) return true
             val intent = Intent(context, StandbyService::class.java).setAction(ACTION_STOP)
-            context.startService(intent)
+            return runCatching { context.startService(intent) }.isSuccess
         }
 
         /** Resets the idle auto-off timer when the user shares a link while standby is active. */
