@@ -33,7 +33,7 @@ object MediaSniffer {
                 text.regionMatches(0, "PK\u0007\u0008", 0, 4) -> "zip"
             text.regionMatches(0, "fLaC", 0, 4) -> "flac"
             text.regionMatches(0, "GIF8", 0, 4) -> "gif"
-            text.regionMatches(0, "ID3", 0, 3) -> "mp3"
+            text.regionMatches(0, "ID3", 0, 3) -> sniffAfterId3v2(file, head)
             text.regionMatches(0, "RIFF", 0, 4) && text.regionMatches(8, "WAVE", 0, 4) -> "wav"
             text.regionMatches(0, "RIFF", 0, 4) && text.regionMatches(8, "WEBP", 0, 4) -> "webp"
             isEbml(head) -> if (text.contains("webm")) "webm" else "mkv"
@@ -68,11 +68,37 @@ object MediaSniffer {
             head[3] == 0x47.toByte() && head[4] == 0x0D.toByte() && head[5] == 0x0A.toByte() &&
             head[6] == 0x1A.toByte() && head[7] == 0x0A.toByte()
 
-    /** MPEG audio frame sync: 11 sync bits with a layer other than "reserved". */
+    /** Skips the ID3v2 header (10 bytes + synchsafe size) to distinguish MP3 from ADTS AAC. */
+    private fun sniffAfterId3v2(file: File, head: ByteArray): String {
+        val tagSize = ((head[6].toInt() and 0x7F) shl 21) or
+            ((head[7].toInt() and 0x7F) shl 14) or
+            ((head[8].toInt() and 0x7F) shl 7) or
+            (head[9].toInt() and 0x7F)
+        val offset = 10L + tagSize.toLong()
+        val frame = ByteArray(2)
+        val got = runCatching {
+            file.inputStream().use { input ->
+                var remaining = offset
+                while (remaining > 0) {
+                    val skipped = input.skip(remaining)
+                    if (skipped <= 0) break
+                    remaining -= skipped
+                }
+                if (remaining == 0L) input.read(frame) else 0
+            }
+        }.getOrDefault(0)
+        if (got >= 2) {
+            if (isMp3Frame(frame)) return "mp3"
+            if (isAacFrame(frame)) return "aac"
+        }
+        return "mp3"
+    }
+
+    /** MPEG audio frame sync: 11 sync bits, non-reserved MPEG version, and a layer other than "reserved". */
     private fun isMp3Frame(head: ByteArray): Boolean {
         val b0 = head[0].toInt() and 0xFF
         val b1 = head[1].toInt() and 0xFF
-        return b0 == 0xFF && (b1 and 0xE0) == 0xE0 && (b1 and 0x06) != 0
+        return b0 == 0xFF && (b1 and 0xE0) == 0xE0 && (b1 and 0x18) != 0x08 && (b1 and 0x06) != 0
     }
 
     /** ADTS AAC frame sync: 12 sync bits with layer bits "00". */
