@@ -152,7 +152,7 @@ class FilenameTemplateEngine(
             tokenValues[key] ?: ""
         }
 
-        val cleaned = cleanupEmptyArtifacts(substituted)
+        val cleaned = cleanupEmptyArtifacts(substituted, knownExt = cleanExt)
         val withFallback = if (cleanExt.isNotEmpty() && cleaned == ".$cleanExt") {
             "download.$cleanExt"
         } else {
@@ -196,12 +196,23 @@ class FilenameTemplateEngine(
         }
 
         val extSuffix = if (ext.isNotEmpty()) ".$ext" else ""
-        return truncatePreservingExtension(
+        val truncated = truncatePreservingExtension(
             base = base,
             extSuffix = extSuffix,
             maxChars = maxChars,
             maxBytes = maxBytes
         )
+        val (finalBase, finalExt) = splitBaseAndExtension(truncated)
+        if (finalBase.uppercase() in RESERVED_DEVICE_NAMES) {
+            val finalExtSuffix = if (finalExt.isNotEmpty()) ".$finalExt" else ""
+            return truncatePreservingExtension(
+                base = "${finalBase}_",
+                extSuffix = finalExtSuffix,
+                maxChars = maxChars,
+                maxBytes = maxBytes
+            )
+        }
+        return truncated
     }
 
     /**
@@ -235,8 +246,14 @@ class FilenameTemplateEngine(
         val extSuffix = if (ext.isNotEmpty()) ".$ext" else ""
 
         var counter = 2
-        while (true) {
+        while (counter < Int.MAX_VALUE) {
             val collisionSuffix = " ($counter)$extSuffix"
+            val suffixBytes = collisionSuffix.toByteArray(Charsets.UTF_8).size
+            if (collisionSuffix.length >= maxChars || suffixBytes >= maxBytes) {
+                throw IllegalStateException(
+                    "Cannot resolve collision for '$sanitizedDesired' within maxChars=$maxChars, maxBytes=$maxBytes."
+                )
+            }
             val candidate = truncatePreservingExtension(
                 base = base.ifEmpty { FALLBACK_BASENAME },
                 extSuffix = collisionSuffix,
@@ -248,6 +265,7 @@ class FilenameTemplateEngine(
             }
             counter++
         }
+        throw IllegalStateException("Exhausted collision suffixes for '$sanitizedDesired'.")
     }
 
     private fun sanitizeTokenValue(value: String?): String {
@@ -275,7 +293,7 @@ class FilenameTemplateEngine(
         return sb.toString()
     }
 
-    private fun cleanupEmptyArtifacts(input: String): String {
+    private fun cleanupEmptyArtifacts(input: String, knownExt: String = ""): String {
         var result = input
         // Remove empty brackets left by missing optional tokens, e.g. "()" or "[]"
         result = result.replace(EMPTY_PARENS_REGEX, "")
@@ -286,10 +304,14 @@ class FilenameTemplateEngine(
         result = result.replace(WHITESPACE_REGEX, " ")
         // Trim dangling leading/trailing separators around the base name
         val trimmed = result.trim()
-        val (base, ext) = if (trimmed.startsWith('.') && trimmed.length > 1 && trimmed.indexOf('.', 1) == -1 && !trimmed.any { it.isWhitespace() }) {
-            "" to trimmed.substring(1)
-        } else {
-            splitBaseAndExtension(trimmed)
+        val (base, ext) = when {
+            knownExt.isNotEmpty() && trimmed.endsWith(".$knownExt") -> {
+                trimmed.removeSuffix(".$knownExt") to knownExt
+            }
+            trimmed.startsWith('.') && trimmed.length > 1 && trimmed.indexOf('.', 1) == -1 && !trimmed.any { it.isWhitespace() } -> {
+                "" to trimmed.substring(1)
+            }
+            else -> splitBaseAndExtension(trimmed)
         }
         val cleanedBase = base.trim { it == ' ' || it == '-' || it == '_' || it == '.' }
         return if (ext.isNotEmpty()) "$cleanedBase.$ext" else cleanedBase
@@ -386,7 +408,7 @@ class FilenameTemplateEngine(
         private val WHITESPACE_REGEX = Regex("\\s+")
         private val EMPTY_PARENS_REGEX = Regex("\\(\\s*\\)")
         private val EMPTY_BRACKETS_REGEX = Regex("\\[\\s*\\]")
-        private val REPEATED_DASH_SEP_REGEX = Regex("(?:\\s*-\\s*){2,}")
+        private val REPEATED_DASH_SEP_REGEX = Regex("\\s+-(?:\\s+-)+\\s+")
         private val REPEATED_UNDERSCORE_REGEX = Regex("_{2,}")
 
         private val RESERVED_DEVICE_NAMES: Set<String> = setOf(
