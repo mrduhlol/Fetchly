@@ -12,21 +12,45 @@ import sys
 import tempfile
 import threading
 from urllib.parse import urlsplit
-from urllib.request import urlopen
+from urllib.request import HTTPRedirectHandler, build_opener
 import zipfile
 from packaging.specifiers import SpecifierSet
-from packaging.version import Version
+from packaging.version import InvalidVersion, Version
 
 _LOCK = threading.Lock()
 _MAX_WHEEL = 32 * 1024 * 1024
 _MAX_EXPANDED = 128 * 1024 * 1024
 
 
+def _parse_version(value):
+    try:
+        return Version(value) if isinstance(value, str) else None
+    except InvalidVersion:
+        return None
+
+
+def _open_https(url, allowed_host, timeout):
+    def _validate(target):
+        parsed = urlsplit(target)
+        if parsed.scheme != 'https' or parsed.hostname != allowed_host:
+            raise ValueError(f'The update URL must use https://{allowed_host}.')
+
+    class _RestrictedRedirectHandler(HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            _validate(newurl)
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    _validate(url)
+    return build_opener(_RestrictedRedirectHandler()).open(url, timeout=timeout)
+
+
 def _pointer(root):
     path = Path(root) / 'active.json'
     try:
         value = json.loads(path.read_text())['version']
-        return value if re.fullmatch(r'[0-9A-Za-z._-]{1,80}', value) else None
+        if not re.fullmatch(r'[0-9A-Za-z._-]{1,80}', value):
+            return None
+        return value if _parse_version(value) is not None else None
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -45,7 +69,9 @@ def activate(root):
     version = _pointer(root)
     if not version:
         return
-    if Version(version) <= Version(_bundled_version()):
+    parsed_version = _parse_version(version)
+    bundled = _parse_version(_bundled_version()) or Version('0')
+    if parsed_version is None or parsed_version <= bundled:
         (Path(root) / 'active.json').unlink(missing_ok=True)
         return
     package_root = Path(root) / version
@@ -60,18 +86,19 @@ def activate(root):
         for name in list(sys.modules):
             if name == 'yt_dlp' or name.startswith('yt_dlp.'):
                 del sys.modules[name]
+        shutil.rmtree(package_root, ignore_errors=True)
         (Path(root) / 'active.json').unlink(missing_ok=True)
         importlib.import_module('yt_dlp')  # Bundled fallback stays available.
 
 
 def _metadata():
-    with urlopen('https://pypi.org/pypi/yt-dlp/json', timeout=20) as response:
+    with _open_https('https://pypi.org/pypi/yt-dlp/json', 'pypi.org', timeout=20) as response:
         raw = response.read(8 * 1024 * 1024 + 1)
     if len(raw) > 8 * 1024 * 1024:
         raise ValueError('The update catalogue was too large.')
     data = json.loads(raw)
     version = data['info']['version']
-    if not re.fullmatch(r'[0-9A-Za-z._-]{1,80}', version):
+    if not re.fullmatch(r'[0-9A-Za-z._-]{1,80}', version) or _parse_version(version) is None:
         raise ValueError('The update version was invalid.')
     runtime = '.'.join(map(str, sys.version_info[:3]))
     if runtime not in SpecifierSet(data['info'].get('requires_python') or ''):
@@ -89,15 +116,17 @@ def _metadata():
 
 def _report(root, current, latest=None, message=None):
     ready = _pointer(root)
+    current_ver = _parse_version(current) or Version('0')
+    latest_ver = _parse_version(latest)
     imported = getattr(sys.modules.get('yt_dlp'), '__file__', '') or ''
-    reset_pending = ready is None and bool(imported) and Path(imported).is_relative_to(Path(root))
+    reset_pending = ready is None and bool(imported) and Path(imported).resolve().is_relative_to(Path(root).resolve())
     restart = (ready is not None and ready != current) or reset_pending
     return {'ok': True, 'current': current, 'latest': latest,
-            'available': latest is not None and Version(latest) > Version(current) and ready != latest,
+            'available': latest_ver is not None and latest_ver > current_ver and ready != latest,
             'restart': restart, 'override': ready is not None,
             'message': message or ('Bundled engine selected. Finish current downloads, force stop Fetchly in Android app settings, then reopen to activate it.' if reset_pending
                                    else f'Engine {ready} is ready. Finish current downloads, force stop Fetchly in Android app settings, then reopen to activate it.' if restart
-                                   else f'Engine {current} is up to date.' if latest is not None and Version(latest) <= Version(current)
+                                   else f'Engine {current} is up to date.' if latest_ver is not None and latest_ver <= current_ver
                                    else f'Engine {latest} is available.' if latest else f'Using engine {current}.')}
 
 
@@ -139,7 +168,9 @@ def install(root, current):
         stage = None
         try:
             version, wheel = _metadata()
-            if Version(version) <= Version(current):
+            latest_ver = _parse_version(version)
+            current_ver = _parse_version(current) or Version('0')
+            if latest_ver is None or latest_ver <= current_ver:
                 return json.dumps(_report(root, current, version))
             root = Path(root)
             root.mkdir(parents=True, exist_ok=True)
@@ -147,7 +178,7 @@ def install(root, current):
             archive = stage / 'engine.whl'
             digest = hashlib.sha256()
             size = 0
-            with urlopen(wheel['url'], timeout=30) as response, archive.open('wb') as output:
+            with _open_https(wheel['url'], 'files.pythonhosted.org', timeout=30) as response, archive.open('wb') as output:
                 if urlsplit(response.geturl()).scheme != 'https' or urlsplit(response.geturl()).hostname != 'files.pythonhosted.org':
                     raise ValueError('The engine update redirected to an unexpected host.')
                 while True:
@@ -185,6 +216,13 @@ def install(root, current):
 
 def reset(root, current):
     with _LOCK:
-        (Path(root) / 'active.json').unlink(missing_ok=True)
-    return json.dumps({'ok': True, 'current': current, 'available': False, 'restart': True,
-                       'override': False, 'message': 'Bundled engine selected. Finish current downloads, force stop Fetchly in Android app settings, then reopen to activate it.'})
+        active = Path(root) / 'active.json'
+        existed = active.exists()
+        active.unlink(missing_ok=True)
+    imported = getattr(sys.modules.get('yt_dlp'), '__file__', '') or ''
+    override_imported = bool(imported) and Path(imported).resolve().is_relative_to(Path(root).resolve())
+    restart = existed or override_imported
+    return json.dumps({'ok': True, 'current': current, 'available': False, 'restart': restart,
+                       'override': False,
+                       'message': ('Bundled engine selected. Finish current downloads, force stop Fetchly in Android app settings, then reopen to activate it.'
+                                   if restart else f'Using bundled engine {current}.')})
