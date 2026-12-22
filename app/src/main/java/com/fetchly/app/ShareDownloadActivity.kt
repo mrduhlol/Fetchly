@@ -25,8 +25,12 @@ import com.fetchly.app.ui.theme.FetchlyAppTheme
 /** A floating share target in the caller's task; never launches the full Fetchly UI. */
 class ShareDownloadActivity : ComponentActivity() {
     private var litePendingDownload: (() -> Unit)? = null
+    private var pendingDownloadAfterPermission = false
     private var permissionAnswered by mutableStateOf(false)
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        val shouldRun = pendingDownloadAfterPermission
+        pendingDownloadAfterPermission = false
+        if (!shouldRun) return@registerForActivityResult
         if (BuildConfig.IS_LITE) {
             litePendingDownload?.invoke()
             litePendingDownload = null
@@ -35,6 +39,7 @@ class ShareDownloadActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingDownloadAfterPermission = savedInstanceState?.getBoolean(STATE_PENDING_DOWNLOAD) ?: false
         setFinishOnTouchOutside(true)
         val width = (resources.configuration.screenWidthDp - 32).coerceIn(240, 400)
         window.setLayout((width * resources.displayMetrics.density).toInt(), WindowManager.LayoutParams.WRAP_CONTENT)
@@ -74,18 +79,26 @@ class ShareDownloadActivity : ComponentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_PENDING_DOWNLOAD, pendingDownloadAfterPermission)
+    }
+
     private fun startDownload(download: () -> Unit) {
         val preferences = getSharedPreferences("share_download", MODE_PRIVATE)
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
             !preferences.getBoolean("asked_for_notifications", false)) {
             preferences.edit().putBoolean("asked_for_notifications", true).apply()
+            pendingDownloadAfterPermission = true
             if (BuildConfig.IS_LITE) litePendingDownload = download
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else download()
     }
 
     companion object {
+        private const val STATE_PENDING_DOWNLOAD = "pendingDownloadAfterPermission"
+
         /** Read text only; never dereference a sender's content URI or grant ourselves file access. */
         internal fun readSharedText(intent: Intent?): String {
             if (intent?.action != Intent.ACTION_SEND && intent?.action != Intent.ACTION_SEND_MULTIPLE) return ""
@@ -105,7 +118,7 @@ class ShareDownloadActivity : ComponentActivity() {
                 for (index in 0 until minOf(clip?.itemCount ?: 0, 50)) {
                     val item = clip?.getItemAt(index) ?: continue
                     append(item.text)
-                    item.uri?.takeIf { it.scheme == "https" || it.scheme == "http" }?.let { append(it.toString()) }
+                    item.uri?.takeIf { it.scheme.equals("https", ignoreCase = true) || it.scheme.equals("http", ignoreCase = true) }?.let { append(it.toString()) }
                 }
                 text.toString()
             }.getOrDefault("")
