@@ -23,21 +23,35 @@ object OptionMatcher {
 
     private fun matches(signature: List<StreamRef>, option: QualityOption, primary: Boolean): Boolean {
         if (signature.size != option.streams.size) return false
-        val remaining = option.streams.toMutableList()
-        // Match explicit languages first; older rows without a language are wildcards.
-        for (expected in signature.sortedByDescending { it.language != null }) {
-            val index = remaining.indexOfFirst { fresh ->
-                val sameShape = if (primary) expected.primaryKey() == fresh.primaryKey()
-                    else expected.fallbackKey() == fresh.fallbackKey()
-                val sameLanguage = expected.language == null || expected.language.equals(fresh.language, ignoreCase = true)
-                val sameAudioQuality = option.kind != com.fetchly.app.domain.model.QualityKind.AUDIO || expected.abr == null ||
-                    (fresh.abr != null && kotlin.math.abs(expected.abr - fresh.abr) <= maxOf(1.0, expected.abr * 0.05))
-                val expectedItem = expected.formatId.takeIf { it.startsWith("x-entry-") }?.substringBefore("::")
-                val freshItem = fresh.formatId.takeIf { it.startsWith("x-entry-") }?.substringBefore("::")
-                sameShape && sameLanguage && sameAudioQuality && expectedItem == freshItem
+        val n = signature.size
+        val freshMatch = IntArray(n) { -1 }
+
+        fun canMatch(expected: StreamRef, fresh: StreamRef): Boolean {
+            val sameShape = if (primary) expected.primaryKey() == fresh.primaryKey()
+                else expected.fallbackKey() == fresh.fallbackKey()
+            val sameLanguage = expected.language == null || expected.language.equals(fresh.language, ignoreCase = true)
+            val sameAudioQuality = option.kind != com.fetchly.app.domain.model.QualityKind.AUDIO || expected.abr == null ||
+                (fresh.abr != null && kotlin.math.abs(expected.abr - fresh.abr) <= maxOf(1.0, expected.abr * 0.05))
+            val expectedItem = expected.formatId.takeIf { it.startsWith("x-entry-") }?.substringBefore("::")
+            val freshItem = fresh.formatId.takeIf { it.startsWith("x-entry-") }?.substringBefore("::")
+            return sameShape && sameLanguage && sameAudioQuality && expectedItem == freshItem
+        }
+
+        fun augment(sigIdx: Int, visited: BooleanArray): Boolean {
+            val expected = signature[sigIdx]
+            for (freshIdx in 0 until n) {
+                if (visited[freshIdx] || !canMatch(expected, option.streams[freshIdx])) continue
+                visited[freshIdx] = true
+                if (freshMatch[freshIdx] == -1 || augment(freshMatch[freshIdx], visited)) {
+                    freshMatch[freshIdx] = sigIdx
+                    return true
+                }
             }
-            if (index < 0) return false
-            remaining.removeAt(index)
+            return false
+        }
+
+        for (sigIdx in 0 until n) {
+            if (!augment(sigIdx, BooleanArray(n))) return false
         }
         return true
     }
