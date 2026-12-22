@@ -26,7 +26,9 @@ fun LiteDownloads(vm: DownloadsViewModel, library: Boolean, onFetch: () -> Unit)
     val busy by vm.busyIds.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
     var filterName by rememberSaveable { mutableStateOf("ALL") }
-    var delete by remember { mutableStateOf<HistoryEntry?>(null) }
+    var deleteId by remember { mutableStateOf<String?>(null) }
+    val delete = deleteId?.let { id -> state.history.firstOrNull { it.id == id } }
+    LaunchedEffect(deleteId, delete) { if (deleteId != null && delete == null) deleteId = null }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var message by remember { mutableStateOf<String?>(null) }
@@ -43,7 +45,7 @@ fun LiteDownloads(vm: DownloadsViewModel, library: Boolean, onFetch: () -> Unit)
                 if (history.isNotEmpty()) {
                     OutlinedTextField(query, { query = it }, label = { Text("Search") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(LibraryFilter.entries.filter { it != LibraryFilter.FAILED }) { filter ->
+                        items(LibraryFilter.entries.filter { !library || it != LibraryFilter.FAILED }) { filter ->
                             FilterChip(filterName == filter.name, { filterName = filter.name }, label = { Text(filter.label) })
                         }
                     }
@@ -88,16 +90,16 @@ fun LiteDownloads(vm: DownloadsViewModel, library: Boolean, onFetch: () -> Unit)
                         TextButton(onClick = { scope.launch { message = EntryFiles.open(context, entry).message } }, enabled = entry.id !in busy) { Text("Open") }
                         TextButton(onClick = { scope.launch { message = EntryFiles.share(context, entry).message } }, enabled = entry.id !in busy) { Text("Share") }
                     } else TextButton(onClick = { vm.retry(entry.id) }, enabled = entry.id !in busy) { Text("Retry") }
-                    TextButton(onClick = { delete = entry }, enabled = entry.id !in busy) { Text(if (library) "Delete" else "Remove") }
+                    TextButton(onClick = { deleteId = entry.id }, enabled = entry.id !in busy) { Text(if (library) "Delete" else "Remove") }
                 }
             }
         }
         item { Spacer(Modifier.height(180.dp)) }
     }
     delete?.let { entry ->
-        AlertDialog(onDismissRequest = { delete = null }, title = { Text(if (library) "Delete this file?" else "Remove this entry?") },
+        AlertDialog(onDismissRequest = { deleteId = null }, title = { Text(if (library) "Delete this file?" else "Remove this entry?") },
             text = { Text(if (library) "The saved file and its library entry will be deleted." else "The entry will be removed from Downloads.") },
-            confirmButton = { TextButton(onClick = { vm.delete(entry.id, library); delete = null }) { Text("Delete") } },
-            dismissButton = { TextButton(onClick = { delete = null }) { Text("Cancel") } })
+            confirmButton = { TextButton(onClick = { vm.delete(entry.id, library); deleteId = null }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { deleteId = null }) { Text("Cancel") } })
     }
 }
