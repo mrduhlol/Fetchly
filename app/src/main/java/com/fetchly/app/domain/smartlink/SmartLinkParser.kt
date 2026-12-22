@@ -46,7 +46,7 @@ object SmartLinkParser {
                 } catch (_: URISyntaxException) {
                     continue
                 }
-                val host = uri.host?.lowercase() ?: continue
+                val host = uri.host?.lowercase()?.removeSuffix(".") ?: continue
                 val params = uri.rawQuery?.split('&').orEmpty().filterNot {
                     val name = decode(it.substringBefore('=')).lowercase()
                     val discard = name.startsWith("utm_") || name in tracking
@@ -63,9 +63,9 @@ object SmartLinkParser {
                     duplicates++
                     continue
                 }
-                val keys = params.map { decode(it.substringBefore('=')) }
+                val keys = params.map { decode(it.substringBefore('=')).lowercase() }
                 val start = (params + uri.rawFragment.orEmpty().split('&')).firstNotNullOfOrNull {
-                    when (decode(it.substringBefore('='))) {
+                    when (decode(it.substringBefore('=')).lowercase()) {
                         "t", "start" -> seconds(decode(it.substringAfter('=', "")))
                         else -> null
                     }
@@ -96,7 +96,7 @@ object SmartLinkParser {
                     platform == "Reddit" && path.startsWith("/gallery/") -> LinkIntent.GALLERY
                     platform == "SoundCloud" || platform == "Spotify" ->
                         if ("/sets/" in path || "/playlist/" in path) LinkIntent.PLAYLIST else LinkIntent.AUDIO
-                    platform == "Vimeo" || host == "fb.watch" ||
+                    platform == "Vimeo" || host.removePrefix("www.") == "fb.watch" ||
                         (platform == "Facebook" && ("/videos/" in path || path.startsWith("/watch"))) ||
                         (platform == "X / Twitter" && "/status/" in path) -> LinkIntent.VIDEO
                     else -> LinkIntent.UNKNOWN
