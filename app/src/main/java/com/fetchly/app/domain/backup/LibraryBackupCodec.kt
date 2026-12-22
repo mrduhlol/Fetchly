@@ -241,8 +241,11 @@ object LibraryBackupCodec {
         }
     }
 
+    private const val MAX_DEPTH = 64
+
     private class JsonParser(private val input: String) {
         private var pos = 0
+        private var depth = 0
 
         fun parseRootObject(): Map<String, Any?> {
             skipWhitespace()
@@ -272,51 +275,65 @@ object LibraryBackupCodec {
         }
 
         private fun parseObject(): Map<String, Any?> {
-            expect('{')
-            val map = LinkedHashMap<String, Any?>()
-            skipWhitespace()
-            if (peek() == '}') {
-                pos++
-                return map
+            if (++depth > MAX_DEPTH) {
+                throw IllegalArgumentException("JSON nesting depth exceeds maximum of $MAX_DEPTH")
             }
-            while (true) {
+            try {
+                expect('{')
+                val map = LinkedHashMap<String, Any?>()
                 skipWhitespace()
-                val key = parseString()
-                skipWhitespace()
-                expect(':')
-                val value = parseValue()
-                map[key] = value
-                skipWhitespace()
-                when (peek()) {
-                    ',' -> pos++
-                    '}' -> {
-                        pos++
-                        return map
-                    }
-                    else -> throw IllegalArgumentException("Expected ',' or '}' at position $pos")
+                if (peek() == '}') {
+                    pos++
+                    return map
                 }
+                while (true) {
+                    skipWhitespace()
+                    val key = parseString()
+                    skipWhitespace()
+                    expect(':')
+                    val value = parseValue()
+                    map[key] = value
+                    skipWhitespace()
+                    when (peek()) {
+                        ',' -> pos++
+                        '}' -> {
+                            pos++
+                            return map
+                        }
+                        else -> throw IllegalArgumentException("Expected ',' or '}' at position $pos")
+                    }
+                }
+            } finally {
+                depth--
             }
         }
 
         private fun parseArray(): List<Any?> {
-            expect('[')
-            val list = ArrayList<Any?>()
-            skipWhitespace()
-            if (peek() == ']') {
-                pos++
-                return list
+            if (++depth > MAX_DEPTH) {
+                throw IllegalArgumentException("JSON nesting depth exceeds maximum of $MAX_DEPTH")
             }
-            while (true) {
-                list.add(parseValue())
+            try {
+                expect('[')
+                val list = ArrayList<Any?>()
                 skipWhitespace()
-                when (peek()) {
-                    ',' -> pos++
-                    ']' -> {
-                        pos++
-                        return list
-                    }
-                    else -> throw IllegalArgumentException("Expected ',' or ']' at position $pos")
+                if (peek() == ']') {
+                    pos++
+                    return list
                 }
+                while (true) {
+                    list.add(parseValue())
+                    skipWhitespace()
+                    when (peek()) {
+                        ',' -> pos++
+                        ']' -> {
+                            pos++
+                            return list
+                        }
+                        else -> throw IllegalArgumentException("Expected ',' or ']' at position $pos")
+                    }
+                }
+            } finally {
+                depth--
             }
         }
 
