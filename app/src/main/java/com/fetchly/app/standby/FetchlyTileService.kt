@@ -19,12 +19,12 @@ class FetchlyTileService : TileService() {
     override fun onClick() {
         super.onClick()
         val nextActive = !StandbyService.isActive.value
-        if (nextActive) {
+        val ok = if (nextActive) {
             StandbyService.start(this)
         } else {
             StandbyService.stop(this)
         }
-        render(active = nextActive)
+        render(active = if (ok) nextActive else StandbyService.isActive.value)
     }
 
     private fun render(active: Boolean) {
