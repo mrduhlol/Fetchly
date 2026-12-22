@@ -76,6 +76,7 @@ class HomeViewModel(
                 val reason = candidate
                     ?.let { UrlSecurity.validate(it) as? UrlValidation.Invalid }
                     ?.reason
+                cancelFetch()
                 _state.update { it.copy(error = reason ?: "That share didn't contain a link.", errorRaw = null) }
             }
         }
@@ -92,9 +93,10 @@ class HomeViewModel(
     }
 
     fun onInputChange(value: String) {
-        val input = if (com.fetchly.app.domain.batch.BatchLinks.parse(value).urls.size > 1) value else if (value.any { it.isWhitespace() }) {
-            UrlSecurity.extractFirstUrl(value) ?: value
-        } else value
+        val capped = value.take(com.fetchly.app.domain.batch.BatchLinks.MAX_INPUT + 1)
+        val input = if (com.fetchly.app.domain.batch.BatchLinks.parse(capped).urls.size > 1) capped else if (capped.any { it.isWhitespace() }) {
+            UrlSecurity.extractFirstUrl(capped) ?: capped
+        } else capped
         _state.update {
             if (it.analyzing) it else it.copy(
                 input = input,
