@@ -49,19 +49,25 @@ class ResultViewModel(
     val state: StateFlow<ResultUiState> = _state.asStateFlow()
 
     private var qualityPreference = DefaultQuality.ASK
+    private var selectionTouched = false
 
     init {
         viewModelScope.launch {
             val choice = defaultQuality.first()
             qualityPreference = choice
-            _state.update { it.copy(selectedId = preselect(it.visibleOptions, choice)) }
+            _state.update {
+                if (selectionTouched) it else it.copy(selectedId = preselect(it.visibleOptions, choice))
+            }
         }
     }
 
     fun select(optionId: String) {
         _state.update {
             if (it.enqueuing || it.visibleOptions.none { option -> option.id == optionId }) it
-            else it.copy(selectedId = optionId)
+            else {
+                selectionTouched = true
+                it.copy(selectedId = optionId)
+            }
         }
     }
 
@@ -69,10 +75,13 @@ class ResultViewModel(
         _state.update { current ->
             val options = current.media?.options.orEmpty().filter { it.kind == kind }
             if (current.enqueuing || options.isEmpty()) current
-            else current.copy(
-                activeKind = kind,
-                selectedId = preselect(options, qualityPreference),
-            )
+            else {
+                selectionTouched = true
+                current.copy(
+                    activeKind = kind,
+                    selectedId = preselect(options, qualityPreference),
+                )
+            }
         }
     }
 
@@ -108,8 +117,9 @@ class ResultViewModel(
         fun preselect(options: List<QualityOption>, choice: DefaultQuality): String? =
             if (choice == DefaultQuality.BEST) options.filter { !it.silentVideo }
                 .sortedWith(compareByDescending<QualityOption> { option -> option.streams.maxOfOrNull { it.height ?: 0 } ?: 0 }
-                    .thenByDescending { option -> option.streams.maxOfOrNull { it.languagePreference ?: 0 } ?: 0 }
-                    .thenByDescending { option -> option.streams.maxOfOrNull { it.abr ?: 0 } ?: 0 })
+                    .thenByDescending { option -> option.streams.maxOfOrNull { it.languagePreference ?: -1 } ?: -1 }
+                    .thenByDescending { option -> option.streams.maxOfOrNull { it.abr ?: 0 } ?: 0 }
+                    .thenByDescending { option -> if (option.kind == QualityKind.AUDIO) option.label.substringBefore(" ").toIntOrNull() ?: 0 else 0 })
                 .firstOrNull()?.id else null
     }
 }
