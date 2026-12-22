@@ -1,6 +1,7 @@
 package com.fetchly.app.data.download
 
 import android.Manifest
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.content.pm.PackageManager
 import android.os.Build
@@ -127,7 +128,15 @@ class DownloadWorker(
         var retainPartial = entry.signature.any { it.formatId == DIRECT_FORMAT_ID }
 
         try {
-            setForeground(foregroundInfo(entry))
+            try {
+                setForeground(foregroundInfo(entry))
+            } catch (exc: Exception) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && exc is ForegroundServiceStartNotAllowedException) {
+                    // Background start denied on API 31+; continue without foreground promotion.
+                } else {
+                    throw exc
+                }
+            }
             val outcome = try {
                 withProgressPump(entry) { runPipeline(entry, scratch) }
             } catch (exc: CancellationException) {
@@ -204,6 +213,7 @@ class DownloadWorker(
         // "Merging…" only when a merge will really run; a single stream in the
         // right container is simply kept as it arrived.
         val willMerge = option.container != "zip" && (files.size > 1 ||
+            (option.kind == QualityKind.AUDIO && option.container == "mp3") ||
             (files.size == 1 && !sameContainer(files.first(), option.container))
         )
         setStage(if (willMerge) "Merging…" else "Checking file…")
@@ -350,7 +360,8 @@ class DownloadWorker(
         // an HTML sign-in page can never pass for media (magic bytes are
         // checked before saving).
         if (stream.formatId == DIRECT_FORMAT_ID) {
-            return downloadDirect(stream, File(scratch, "$stem.${stream.ext.ifEmpty { "bin" }}"), onProgress)
+            val safeExt = stream.ext.lowercase().takeIf { SAFE_EXT.matches(it) } ?: "bin"
+            return downloadDirect(stream, File(scratch, "$stem.$safeExt"), onProgress)
         }
         val hook = DownloadHook(onProgress)
         activeHooks.add(hook)
@@ -440,7 +451,9 @@ class DownloadWorker(
             args += listOf("-c", "copy")
         }
         if (option.container.equals("mp4", ignoreCase = true)) {
-            val audioCodec = option.streams.firstOrNull { it.acodec != "none" }?.acodec.orEmpty()
+            val audioStream = option.streams.firstOrNull { it.vcodec == "none" && it.acodec != "none" }
+                ?: option.streams.firstOrNull { it.acodec != "none" }
+            val audioCodec = audioStream?.acodec.orEmpty()
             if (audioCodec.isNotEmpty() && audioCodec != "unknown" &&
                 !audioCodec.startsWith("aac") && !audioCodec.startsWith("mp4a")) {
                 val copyCodec = args.indexOfLast { it == "-c" }
@@ -458,23 +471,30 @@ class DownloadWorker(
         // can then cancel exactly this merge. The no-argument
         // FFmpegKit.cancel() would kill every concurrent download's merge.
         val finished = CompletableDeferred<Unit>()
-        var started: FFmpegSession? = null
+        val started = AtomicReference<FFmpegSession?>(null)
         try {
             withContext(Dispatchers.IO) {
-                started = FFmpegKit.executeWithArgumentsAsync(args.toTypedArray()) {
+                started.set(FFmpegKit.executeWithArgumentsAsync(args.toTypedArray()) {
                     finished.complete(Unit)
-                }
+                })
             }
-            val session = started ?: return AssembleOutcome.Failed(
-                "The media was downloaded but couldn't be assembled (merge failed).",
-                "ffmpeg couldn't be started.",
-            )
+            val session = started.get() ?: run {
+                output.delete()
+                return AssembleOutcome.Failed(
+                    "The media was downloaded but couldn't be assembled (merge failed).",
+                    "ffmpeg couldn't be started.",
+                )
+            }
             finished.await()
             val code = session.returnCode
             return when {
                 ReturnCode.isSuccess(code) -> AssembleOutcome.Ok(output)
-                ReturnCode.isCancel(code) -> AssembleOutcome.Cancelled
+                ReturnCode.isCancel(code) -> {
+                    output.delete()
+                    AssembleOutcome.Cancelled
+                }
                 else -> {
+                    output.delete()
                     val codeText = code?.value?.toString() ?: "unknown"
                     val tail = session.output?.trim()?.takeLast(FFMPEG_TAIL_CHARS).orEmpty()
                     AssembleOutcome.Failed(
@@ -487,7 +507,8 @@ class DownloadWorker(
             // Cancellation can land while the session is starting (its value
             // is discarded by withContext) or while we await it — either way,
             // cancel exactly this session if one exists.
-            started?.let { runCatching { FFmpegKit.cancel(it.sessionId) } }
+            started.get()?.let { runCatching { FFmpegKit.cancel(it.sessionId) } }
+            output.delete()
             throw exc
         }
     }
@@ -522,8 +543,10 @@ class DownloadWorker(
             )
         }
         // An estimate is useful in the picker but cannot prove truncation.
+        // Transcoded MP3 output size also differs from the source stream size.
+        val isTranscodedMp3 = option.kind == QualityKind.AUDIO && option.container == "mp3"
         val expected = (option.sizeBytes ?: entry.sizeBytes).takeIf {
-            option.streams.isNotEmpty() && option.streams.all { !it.sizeIsEstimate }
+            !isTranscodedMp3 && option.streams.isNotEmpty() && option.streams.all { !it.sizeIsEstimate }
         }
         if (expected != null && expected > 0L && file.length().toDouble() / expected < SHORT_FILE_PERCENT / 100.0) {
             return VerifyProblem(
@@ -771,5 +794,6 @@ class DownloadWorker(
         private const val MAX_NETWORK_ATTEMPTS = 2
         private const val FFMPEG_TAIL_CHARS = 400
         private const val SHORT_FILE_PERCENT = 95L
+        private val SAFE_EXT = Regex("[a-z0-9]{1,10}")
     }
 }
