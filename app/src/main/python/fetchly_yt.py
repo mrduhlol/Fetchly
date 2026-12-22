@@ -16,6 +16,7 @@ Contract (see YtDlpMapper.kt for the consumer):
 
 import json
 import copy
+import math
 import threading
 import os
 import re
@@ -175,7 +176,7 @@ def extract(url):
         info = _first_entry(info)
         if not info:
             return json.dumps({"ok": False, "error": "No media found at this link."})
-        preview = json.dumps({
+        preview = _json_dumps({
             "ok": True,
             "title": str(info.get("title") or ""),
             "uploader": str(info.get("uploader") or info.get("channel") or ""),
@@ -373,6 +374,20 @@ def _entries(info):
     return []
 
 
+def _sanitize_json(value):
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {k: _sanitize_json(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_sanitize_json(v) for v in value]
+    return value
+
+
+def _json_dumps(value):
+    return json.dumps(_sanitize_json(value), allow_nan=False)
+
+
 def _x_photos(status):
     if not isinstance(status, dict):
         return []
@@ -384,12 +399,18 @@ def _x_photos(status):
         if not isinstance(url, str) or not url.startswith("https://pbs.twimg.com/"):
             continue
         url += "&name=orig" if "?" in url else "?name=orig"
+        parsed = urlsplit(url)
+        ext = parse_qs(parsed.query).get("format", [None])[0]
+        if not ext:
+            basename = os.path.basename(parsed.path)
+            ext = basename.rsplit(".", 1)[-1] if "." in basename else "jpg"
+        ext = ext.lower()
         photos.append({
             "title": status.get("full_text") or status.get("text") or "X photos",
             "uploader": (status.get("user") or {}).get("name"),
             "thumbnail": url,
             "formats": [{"format_id": "direct", "url": url,
-                         "ext": urlsplit(url).path.rsplit(".", 1)[-1].lower(),
+                         "ext": ext,
                          "vcodec": "none", "acodec": "none"}],
         })
     return photos
@@ -485,8 +506,13 @@ def _find_output(dest_dir, prefix):
     completed = [n for n in names if not (".part" in n or n.endswith(".ytdl"))]
     if not completed:
         return None
-    completed.sort(
-        key=lambda n: os.path.getmtime(os.path.join(dest_dir, n)), reverse=True)
+    def _mtime(name):
+        try:
+            return os.path.getmtime(os.path.join(dest_dir, name))
+        except OSError:
+            return 0.0
+
+    completed.sort(key=_mtime, reverse=True)
     return os.path.join(dest_dir, completed[0])
 
 

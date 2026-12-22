@@ -87,7 +87,7 @@ class OnDeviceMediaRepository(
             MimeTypes.forContainer(namedExt) != "application/octet-stream" -> namedExt
             mimeExt.isNotEmpty() -> mimeExt
             else -> namedExt
-        }
+        }.takeIf { SAFE_EXT.matches(it) }.orEmpty()
         val stream = StreamRef(
             formatId = "direct",
             url = file.url,
@@ -153,5 +153,6 @@ class OnDeviceMediaRepository(
     private companion object {
         val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "gif", "webp")
         val AUDIO_EXTS = setOf("mp3", "m4a", "aac", "ogg", "opus", "wav", "flac")
+        val SAFE_EXT = Regex("[a-z0-9]{1,10}")
     }
 }

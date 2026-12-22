@@ -238,4 +238,18 @@ class ResultViewModelTest {
         assertNull(session.preferredKind)
     }
 
+    @Test
+    fun `preselect picks highest mp3 bitrate for best audio`() {
+        val baseAudio = media.options.first { it.kind == QualityKind.AUDIO }
+        val mp3Options = listOf(96, 128, 256, 320).map { rate ->
+            baseAudio.copy(
+                id = "audio-mp3-$rate",
+                label = "$rate kb/s",
+                container = "mp3",
+                needsMerge = true,
+            )
+        }
+        assertEquals("audio-mp3-320", ResultViewModel.preselect(mp3Options, DefaultQuality.BEST))
+    }
+
 }

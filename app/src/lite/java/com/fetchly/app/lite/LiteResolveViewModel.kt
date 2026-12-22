@@ -31,7 +31,8 @@ object LiteFormats {
         return options + listOf(128, 192, 320).map { rate ->
             audio.copy(id = "lite-mp3-$rate", label = "$rate kb/s", kind = QualityKind.AUDIO,
                 container = "mp3", needsMerge = true,
-                sizeBytes = media.durationSeconds?.let { it * rate * 125L })
+                sizeBytes = media.durationSeconds?.let { it * rate * 125L },
+                streams = audio.streams.map { it.copy(sizeIsEstimate = true) })
         }
     }
 }
@@ -43,6 +44,7 @@ data class LiteResolveState(
     val error: String? = null, val adding: Boolean = false,
     val silentConfirmed: Boolean = false, val complete: Boolean = false,
     val notice: String? = null,
+    val autoFetchPending: Boolean = false,
 ) {
     fun option(index: Int): QualityOption? = items.getOrNull(index)?.options?.firstOrNull { it.id == choices[index] }
     val silent: Boolean get() = selected.any { option(it)?.silentVideo == true }
@@ -60,24 +62,35 @@ class LiteResolveViewModel(
     val state = mutable.asStateFlow()
     private var job: Job? = null
     private var generation = 0
+    private var shareInitialized = false
+
+    fun initializeShare(text: String) {
+        if (shareInitialized) return
+        shareInitialized = true
+        resolve(text)
+    }
 
     fun input(text: String) {
         if (state.value.adding) return
+        val capped = text.take(BatchLinks.MAX_INPUT + 1)
+        val previous = state.value.input
+        val pasted = capped.length - previous.length > 1
         generation++
         job?.cancel()
-        mutable.value = LiteResolveState(input = text.take(128 * 1024 + 1))
+        mutable.value = LiteResolveState(input = capped, autoFetchPending = pasted)
     }
 
     fun resolve(text: String = state.value.input) {
         if (state.value.adding) return
+        val capped = text.take(BatchLinks.MAX_INPUT + 1)
         job?.cancel()
         val token = ++generation
-        val parsed = BatchLinks.parse(text)
+        val parsed = BatchLinks.parse(capped)
         if (parsed.overLimit || parsed.urls.size != 1) {
-            mutable.value = LiteResolveState(input = text, error = "Paste one public post or media link. A post can contain multiple items.")
+            mutable.value = LiteResolveState(input = capped, error = "Paste one public post or media link. A post can contain multiple items.")
             return
         }
-        mutable.value = LiteResolveState(input = text, loading = true, stage = "Checking the link…")
+        mutable.value = LiteResolveState(input = capped, loading = true, stage = "Checking the link…")
         job = viewModelScope.launch {
             try {
                 when (val result = resolver(parsed.urls.single()) { stage ->

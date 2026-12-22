@@ -66,6 +66,7 @@ class ShareDownloadViewModel(
         checkJob?.cancel()
         val token = ++generation
         mutable.update { it.copy(sourceUrl = url, media = null, kind = null, selectedId = null,
+            videoContainer = "mp4",
             checking = true, error = null, silentConfirmed = false, stage = "Checking the link…") }
         checkJob = viewModelScope.launch {
             val result = try {
@@ -113,7 +114,7 @@ class ShareDownloadViewModel(
         if (state.value.adding || state.value.receipt != null || state.value.options.none { it.id == id }) return
         mutable.update { it.copy(selectedId = id, silentConfirmed = false, error = null) }
     }
-    fun confirmSilent(value: Boolean) { if (!state.value.adding) mutable.update { it.copy(silentConfirmed = value) } }
+    fun confirmSilent(value: Boolean) { if (!state.value.adding && state.value.receipt == null) mutable.update { it.copy(silentConfirmed = value) } }
     fun cancelCheck() { generation++; checkJob?.cancel(); mutable.update { it.copy(checking = false) } }
 
     fun download() {

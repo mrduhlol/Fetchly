@@ -16,7 +16,13 @@ data class BatchRow(val url: String, val media: MediaInfo? = null, val option: Q
     val name: String = "", val selected: Boolean = true, val message: String = "Waiting to check", val added: Boolean = false)
 data class BatchState(val input: String = "", val rows: List<BatchRow> = emptyList(),
     val quality: BatchQuality = BatchQuality.BEST, val checking: Boolean = false,
-    val adding: Boolean = false, val message: String? = null)
+    val adding: Boolean = false, val message: String? = null) {
+    val draftMatchesRows: Boolean
+        get() {
+            val parsed = BatchLinks.parse(input)
+            return !parsed.overLimit && parsed.urls == rows.map { it.url }
+        }
+}
 class BatchViewModel(private val resolver: ResolveUrlUseCase, session: ResolveSession,
     private val commands: DownloadCommands) : ViewModel() {
     private val requestedKind = session.batchKind
@@ -30,7 +36,7 @@ class BatchViewModel(private val resolver: ResolveUrlUseCase, session: ResolveSe
     fun select(url: String, value: Boolean) { if (!state.value.adding) row(url) { it.copy(selected = value) } }
     fun name(url: String, value: String) { if (!state.value.adding) row(url) { it.copy(name = value.take(240)) } }
     fun option(url: String, id: String) { if (!state.value.adding) row(url) { r -> r.copy(option = r.media?.options?.firstOrNull { it.id == id && !it.silentVideo }) } }
-    fun quality(value: BatchQuality) { if (!state.value.adding) mutable.update { s -> s.copy(quality = value, rows = s.rows.map { r -> if (r.added) r else r.copy(option = r.media?.let(value::choose)) }) } }
+    fun quality(value: BatchQuality) { if (!state.value.adding) mutable.update { s -> s.copy(quality = value, rows = s.rows.map { r -> if (r.added) r else r.media?.let(value::choose).let { chosen -> r.copy(option = chosen, message = if (chosen == null) "No matching media available" else "Ready") } }) } }
     fun cancel() { generation++; job?.cancel(); mutable.update { it.copy(checking = false) } }
     fun check() {
         if (state.value.checking || state.value.adding) return
@@ -63,7 +69,7 @@ class BatchViewModel(private val resolver: ResolveUrlUseCase, session: ResolveSe
     }
     fun download() {
         val current = state.value
-        if (current.adding || current.checking) return
+        if (current.adding || current.checking || !current.draftMatchesRows) return
         val ready = current.rows.filter { it.selected && !it.added && it.media != null && it.option != null }
         if (ready.isEmpty()) return
         mutable.update { it.copy(adding = true) }

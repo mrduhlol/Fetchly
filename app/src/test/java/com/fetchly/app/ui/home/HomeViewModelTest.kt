@@ -15,6 +15,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -258,6 +259,19 @@ class HomeViewModelTest {
             assertTrue(viewModel.state.value.canFetch)
             assertTrue(viewModel.state.value.error!!.contains("connection"))
         }
+
+    @Test
+    fun `typing a link discards a previously offered clipboard suggestion`() = runTest(mainDispatcher.dispatcher) {
+        val (viewModel, _) = viewModel(FakeRepository(ResolveOutcome.Success(info)))
+        viewModel.offerClipboard("https://example.com/clipboard")
+        assertNotNull(viewModel.state.value.suggestion)
+
+        val typed = "https://example.com/typed"
+        viewModel.onInputChange(typed)
+        viewModel.acceptSuggestion()
+        assertNull(viewModel.state.value.suggestion)
+        assertEquals(typed, viewModel.state.value.input)
+    }
 
     @Test
     fun `typing query punctuation preserves the editable URL`() = runTest(mainDispatcher.dispatcher) {

@@ -67,6 +67,6 @@ interface HistoryDao {
     @Query("DELETE FROM downloads WHERE id = :id")
     suspend fun delete(id: String)
 
-    @Query("DELETE FROM downloads WHERE status NOT IN ('QUEUED', 'RUNNING')")
+    @Query("DELETE FROM downloads WHERE status NOT IN ('QUEUED', 'RUNNING', 'PAUSED')")
     suspend fun clear()
 }

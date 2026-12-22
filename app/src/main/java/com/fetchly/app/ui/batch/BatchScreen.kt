@@ -45,9 +45,13 @@ fun BatchScreen(viewModel: BatchViewModel, onBack: () -> Unit, onDownloads: () -
                 }
             }
             items(state.rows, key = { it.url }) { row ->
-                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
                     Column(Modifier.padding(12.dp)) {
-                        Row {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(row.selected, { viewModel.select(row.url, it) }, enabled = !state.adding && !row.added, modifier = Modifier.semantics { contentDescription = "Select ${row.media?.title ?: row.url}" })
                             Column(Modifier.weight(1f)) {
                                 Text(row.media?.title ?: row.url, style = MaterialTheme.typography.titleSmall, maxLines = 3)
@@ -81,8 +85,14 @@ fun BatchScreen(viewModel: BatchViewModel, onBack: () -> Unit, onDownloads: () -
         }
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             val count = state.rows.count { it.selected && !it.added && it.media != null && it.option != null }
-            PlaqueButton(onClick = viewModel::download, enabled = count > 0 && !state.checking && !state.adding, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-                Text(if (state.adding) "Adding downloads…" else if (count == 0) "Select files to download" else if (count == 1) "Download 1 file" else "Download $count files")
+            PlaqueButton(onClick = viewModel::download, enabled = count > 0 && state.draftMatchesRows && !state.checking && !state.adding, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+                Text(when {
+                    state.adding -> "Adding downloads…"
+                    state.rows.isNotEmpty() && !state.draftMatchesRows -> "Check links again"
+                    count == 0 -> "Select files to download"
+                    count == 1 -> "Download 1 file"
+                    else -> "Download $count files"
+                })
             }
             TextButton(onDownloads, modifier = Modifier.fillMaxWidth()) { Text("View downloads") }
         }

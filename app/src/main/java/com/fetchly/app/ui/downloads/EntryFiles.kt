@@ -41,7 +41,9 @@ internal object EntryFiles {
         if (readable != Result.OPENED) return readable
         return withContext(Dispatchers.Main) {
             try {
-                val intent = if (share) Intent(Intent.ACTION_SEND).setType(mimeOf(entry)).putExtra(Intent.EXTRA_STREAM, uri)
+                val intent = if (share) Intent(Intent.ACTION_SEND).setType(mimeOf(entry))
+                    .putExtra(Intent.EXTRA_STREAM, uri)
+                    .apply { clipData = android.content.ClipData.newRawUri(entry.title, uri) }
                     else Intent(Intent.ACTION_VIEW).setDataAndType(uri, mimeOf(entry))
                 intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 context.startActivity(if (share) Intent.createChooser(intent, entry.title) else intent)

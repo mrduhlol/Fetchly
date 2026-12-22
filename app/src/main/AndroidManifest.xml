@@ -16,7 +16,7 @@
          direct media links are still plain http. -->
     <application
         android:name=".FetchlyApp"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:icon="@drawable/fetchly_logo"
         android:roundIcon="@drawable/fetchly_logo"
         android:label="@string/app_name"
@@ -91,6 +91,27 @@
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
+
+        <!-- Optional warm standby service toggled by the Quick Settings tile. -->
+        <service
+            android:name=".standby.StandbyService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- Quick Settings tile to keep Fetchly warm for instant Share -> Fetchly. -->
+        <service
+            android:name=".standby.FetchlyTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_apollo"
+            android:label="@string/tile_standby_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="true" />
+        </service>
 
         <!-- Download notification buttons (cancel / retry). Not exported:
              only this app's own PendingIntents can reach it. -->

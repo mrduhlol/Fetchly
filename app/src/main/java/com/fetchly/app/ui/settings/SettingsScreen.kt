@@ -9,7 +9,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -139,7 +142,7 @@ fun SettingsScreen(
                     TextButton(onClick = {
                         runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                             Uri.parse("package:${context.packageName}"))) }
-                    }) { Text("Open Android app settings") }
+                    }, modifier = Modifier.padding(horizontal = 16.dp)) { Text("Open Android app settings") }
                 }
                 if (engine.available) {
                     TextButton(onClick = { viewModel.maintainEngine("install") }, enabled = !engine.busy,
@@ -225,19 +228,17 @@ fun AppearanceScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                 Text("Make it yours", style = MaterialTheme.typography.headlineMedium,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp))
                 Note("Choose a palette. Your selection applies throughout Fetchly and stays after you close the app.")
-                SectionHeader("Appearance")
                 Column(Modifier.selectableGroup()) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(IntrinsicSize.Min),
                         horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
                         listOf(ThemeChoice.DARK, ThemeChoice.LIGHT).forEach { choice ->
-                            PaletteTile(choice, choice == theme, { viewModel.setTheme(choice) }, Modifier.weight(1f))
+                            PaletteTile(choice, choice == theme, { viewModel.setTheme(choice) }, Modifier.weight(1f).fillMaxHeight())
                         }
                     }
                     ChoiceRow("Follow system", theme == ThemeChoice.SYSTEM) { viewModel.setTheme(ThemeChoice.SYSTEM) }
                 }
 
                 Spacer(Modifier.height(20.dp))
-                Note("Simple ivory actions, clear type, and a little Apollo. Both palettes share the same controls and layout.")
             }
         }
     }
@@ -264,9 +265,8 @@ private fun PaletteTile(choice: ThemeChoice, selected: Boolean, onClick: () -> U
                     androidx.compose.ui.graphics.ColorMatrix().apply { setToSaturation(0f) }),
             )
             Spacer(Modifier.height(8.dp))
-            Text(themeLabel(choice), style = MaterialTheme.typography.labelLarge, color = foreground)
-            Text(if (selected) "Selected" else "Tap to apply", style = MaterialTheme.typography.labelSmall,
-                color = foreground.copy(alpha = 0.75f))
+            Text(themeLabel(choice), style = MaterialTheme.typography.labelLarge, color = foreground,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
     }
 }
@@ -276,6 +276,7 @@ private fun ChoiceRow(label: String, selected: Boolean, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = androidx.compose.ui.platform.LocalViewConfiguration.current.minimumTouchTargetSize.height)
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,

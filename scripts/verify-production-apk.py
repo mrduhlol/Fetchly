@@ -24,12 +24,21 @@ def verify(apk, package, version, tools, pin):
     minimum = re.search(r"^sdkVersion:'(\d+)'|^minSdkVersion:'(\d+)'", badging, re.M)
     if not minimum:
         raise ValueError('APK minimum Android version could not be determined')
-    abis = sorted({name.split('/')[1] for name in zipfile.ZipFile(apk).namelist() if name.startswith('lib/')})
+    with zipfile.ZipFile(apk) as archive:
+        abis = sorted({
+            parts[1]
+            for name in archive.namelist()
+            if name.startswith('lib/') and len(parts := name.split('/')) >= 3 and parts[1]
+        })
     if package == 'com.fetchly.app.lite' and abis != ['arm64-v8a']:
         raise ValueError('Lite production APK must contain only arm64-v8a libraries')
+    digest = hashlib.sha256()
+    with apk.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(chunk)
     return {'package': identity[1], 'versionCode': int(identity[2]), 'versionName': identity[3],
             'minSdk': int(minimum[1] or minimum[2]), 'abis': abis, 'sizeBytes': apk.stat().st_size,
-            'sha256': hashlib.sha256(apk.read_bytes()).hexdigest(), 'certificateSha256': pin.lower(),
+            'sha256': digest.hexdigest(), 'certificateSha256': pin.lower(),
             'sourceCommit': os.environ.get('GITHUB_SHA'), 'channel': 'stable'}
 
 

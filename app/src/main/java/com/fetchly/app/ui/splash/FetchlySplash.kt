@@ -1,5 +1,7 @@
 package com.fetchly.app.ui.splash
 
+import android.animation.ValueAnimator
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -27,11 +29,14 @@ import kotlin.math.pow
 @Composable
 fun FetchlySplash(ready: Boolean, progress: Float? = null, onFinished: () -> Unit) {
     val opacity = remember { Animatable(1f) }
-    var seconds by remember { mutableFloatStateOf(0f) }
+    val animationsEnabled = remember { ValueAnimator.areAnimatorsEnabled() }
+    var seconds by remember { mutableFloatStateOf(if (animationsEnabled) 0f else 4.6f) }
     val finished by rememberUpdatedState(onFinished)
-    LaunchedEffect(Unit) {
-        val start = withFrameNanos { it }
-        while (isActive) withFrameNanos { seconds = (it - start) / 1_000_000_000f }
+    if (animationsEnabled) {
+        LaunchedEffect(Unit) {
+            val start = withFrameNanos { it }
+            while (isActive) withFrameNanos { seconds = (it - start) / 1_000_000_000f }
+        }
     }
     LaunchedEffect(ready) {
         if (ready) {

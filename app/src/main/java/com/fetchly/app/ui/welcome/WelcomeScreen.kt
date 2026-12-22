@@ -25,7 +25,7 @@ import com.fetchly.app.ui.components.FetchlyButtonColors
 @Composable
 fun WelcomeScreen(state: WelcomeUiState, onGetStarted: () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        val artHeight = (maxHeight * 0.52f).coerceIn(160.dp, 420.dp)
+        val artHeight = (maxHeight * 0.52f).coerceAtMost(420.dp)
         Column(
             Modifier.widthIn(max = 480.dp).fillMaxSize()
                 .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 20.dp),

@@ -1,5 +1,8 @@
 package com.fetchly.app.ui.downloads
 
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -90,8 +93,12 @@ private fun DownloadsContent(
     val history = if (libraryOnly) state.history.filter { it.status == DownloadStatus.COMPLETED } else state.history
     val library = DownloadLibrary.filter(history, query, LibraryFilter.valueOf(filterName))
     val context = LocalContext.current
-    var detailsFor by remember { mutableStateOf<HistoryEntry?>(null) }
-    var deleteFor by remember { mutableStateOf<HistoryEntry?>(null) }
+    var detailsForId by remember { mutableStateOf<String?>(null) }
+    var deleteForId by remember { mutableStateOf<String?>(null) }
+    val detailsFor = detailsForId?.let { id -> state.history.firstOrNull { it.id == id } }
+    val deleteFor = deleteForId?.let { id -> state.history.firstOrNull { it.id == id } }
+    LaunchedEffect(detailsForId, detailsFor) { if (detailsForId != null && detailsFor == null) detailsForId = null }
+    LaunchedEffect(deleteForId, deleteFor) { if (deleteForId != null && deleteFor == null) deleteForId = null }
 
     val busy by viewModel.busyIds.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -108,7 +115,7 @@ private fun DownloadsContent(
     }
     LaunchedEffect(detailsFor?.id) {
         detailsFor?.takeIf { it.status == DownloadStatus.COMPLETED }?.let {
-            if (!EntryFiles.available(context, it)) missing = missing + it.id
+            missing = if (EntryFiles.available(context, it)) missing - it.id else missing + it.id
         }
     }
 
@@ -184,7 +191,7 @@ private fun DownloadsContent(
                     HistoryRow(
                         entry = entry,
                         translucent = premiumBackground,
-                        onOpenDetails = { detailsFor = entry },
+                        onOpenDetails = { detailsForId = entry.id },
                         onRetry = { viewModel.retry(entry.id) },
                         onOpen = { openFile(entry) },
                         enabled = entry.id !in busy,
@@ -201,40 +208,40 @@ private fun DownloadsContent(
     detailsFor?.let { entry ->
         MediaDetailsSheet(
             entry = entry,
-            onDismiss = { detailsFor = null },
+            onDismiss = { detailsForId = null },
             onOpen = { openFile(entry) },
             onShare = { openFile(entry, share = true) },
             onRetry = {
                 viewModel.retry(entry.id)
-                detailsFor = null
+                detailsForId = null
             },
             onDelete = {
-                deleteFor = entry
-                detailsFor = null
+                deleteForId = entry.id
+                detailsForId = null
             },
             fileAvailable = entry.outputUri != null && entry.id !in missing,
-            onOpenSettings = { detailsFor = null; onOpenSettings() },
-            onChooseFormat = { detailsFor = null; onChooseFormat(entry.sourceUrl) },
+            onOpenSettings = { detailsForId = null; onOpenSettings() },
+            onChooseFormat = { detailsForId = null; onChooseFormat(entry.sourceUrl) },
         )
     }
 
     deleteFor?.let { entry ->
         AlertDialog(
-            onDismissRequest = { deleteFor = null },
+            onDismissRequest = { deleteForId = null },
             title = { Text("Delete this download?") },
             text = { Text("The file is also removed from your media library.") },
             confirmButton = {
                 TextButton(
                     onClick = {
                         viewModel.delete(entry.id, deleteFile = true)
-                        deleteFor = null
+                        deleteForId = null
                     },
                 ) {
                     Text("Delete")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deleteFor = null }) {
+                TextButton(onClick = { deleteForId = null }) {
                     Text("Cancel")
                 }
             },
@@ -253,7 +260,7 @@ private fun LibraryCategories(history: List<HistoryEntry>, selected: LibraryFilt
                     val count = DownloadLibrary.filter(history, "", category).size
                     Surface(
                         onClick = { onSelect(category) },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).semantics { this.selected = selected == category },
                         shape = MaterialTheme.shapes.medium,
                         color = if (selected == category) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
                         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -287,7 +294,7 @@ private fun ActiveCard(active: ActiveDownload, translucent: Boolean, enabled: Bo
     ) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).alpha(if (paused) 0.45f else 1f)) {
+                Column(Modifier.weight(1f)) {
                     Text(
                         active.entry.title,
                         style = MaterialTheme.typography.titleMedium,
@@ -303,18 +310,19 @@ private fun ActiveCard(active: ActiveDownload, translucent: Boolean, enabled: Bo
                 IconButton(onClick = onPause, enabled = enabled) {
                     Icon(painterResource(if (paused) R.drawable.ic_play_outline else R.drawable.ic_pause_outline),
                         contentDescription = if (paused) "Resume download" else "Pause download",
-                        tint = if (paused) androidx.compose.ui.graphics.Color(0xFF239B56) else MaterialTheme.colorScheme.onSurface)
+                        tint = if (paused) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface)
                 }
-                IconButton(onClick = onCancel, enabled = enabled && !paused) {
-                    Icon(Icons.Filled.Close, contentDescription = "Cancel this download",
-                        modifier = Modifier.alpha(if (paused) 0.35f else 1f))
+                if (!paused) {
+                    IconButton(onClick = onCancel, enabled = enabled) {
+                        Icon(Icons.Filled.Close, contentDescription = "Cancel this download")
+                    }
                 }
             }
             Spacer(Modifier.height(10.dp))
             val percent = active.percent
             if (percent != null) {
                 Text("$percent% transferred · ${FormatSize.format(active.bytes).orEmpty()} of ${FormatSize.format(active.total).orEmpty()}",
-                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.alpha(if (paused) 0.45f else 1f))
+                    style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(6.dp))
             }
             if (percent != null) {
@@ -325,8 +333,7 @@ private fun ActiveCard(active: ActiveDownload, translucent: Boolean, enabled: Bo
                     trackColor = if (paused) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant,
                 )
             } else if (paused) {
-                Text("${FormatSize.format(active.bytes).orEmpty()} transferred", style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.alpha(0.45f))
+                Text("${FormatSize.format(active.bytes).orEmpty()} transferred", style = MaterialTheme.typography.bodySmall)
                 LinearProgressIndicator(progress = { 0f }, modifier = Modifier.fillMaxWidth().alpha(0.4f),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.18f))
@@ -357,13 +364,16 @@ private fun HistoryRow(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (entry.thumbnailUrl != null) {
-                coil.compose.AsyncImage(
-                    model = entry.thumbnailUrl, contentDescription = null,
-                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    modifier = Modifier.size(52.dp).clip(MaterialTheme.shapes.small),
-                )
-            } else Icon(statusIcon(entry.status), contentDescription = null, tint = statusTint(entry.status))
+            Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
+                Icon(statusIcon(entry.status), contentDescription = null, tint = statusTint(entry.status))
+                if (entry.thumbnailUrl != null) {
+                    coil.compose.AsyncImage(
+                        model = entry.thumbnailUrl, contentDescription = null,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().clip(MaterialTheme.shapes.small),
+                    )
+                }
+            }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
@@ -383,7 +393,7 @@ private fun HistoryRow(
             if (entry.status == DownloadStatus.FAILED || entry.status == DownloadStatus.CANCELLED || entry.status == DownloadStatus.PAUSED) {
                 TextButton(onClick = onRetry, enabled = enabled) { Text(if (entry.status == DownloadStatus.PAUSED) "Resume" else "Retry") }
             } else if (entry.status == DownloadStatus.COMPLETED) {
-                TextButton(onClick = onOpen) { Text("Open file") }
+                TextButton(onClick = onOpen, enabled = enabled) { Text("Open file") }
             }
         }
     }

@@ -20,7 +20,10 @@ class ResolveSession {
         batchKind = kind
         _batchInput.value = text.take(128 * 1024 + 1)
     }
-    fun consumeBatchInput() { _batchInput.value = null }
+    fun consumeBatchInput() {
+        batchKind = null
+        _batchInput.value = null
+    }
 
     private val _info = MutableStateFlow<MediaInfo?>(null)
     val info: StateFlow<MediaInfo?> = _info.asStateFlow()

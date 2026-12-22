@@ -76,6 +76,7 @@ class HomeViewModel(
                 val reason = candidate
                     ?.let { UrlSecurity.validate(it) as? UrlValidation.Invalid }
                     ?.reason
+                cancelFetch()
                 _state.update { it.copy(error = reason ?: "That share didn't contain a link.", errorRaw = null) }
             }
         }
@@ -92,22 +93,32 @@ class HomeViewModel(
     }
 
     fun onInputChange(value: String) {
-        val input = if (com.fetchly.app.domain.batch.BatchLinks.parse(value).urls.size > 1) value else if (value.any { it.isWhitespace() }) {
-            UrlSecurity.extractFirstUrl(value) ?: value
-        } else value
-        _state.update { it.copy(input = input, detected = detect(input), error = null, errorRaw = null) }
+        val capped = value.take(com.fetchly.app.domain.batch.BatchLinks.MAX_INPUT + 1)
+        val input = if (com.fetchly.app.domain.batch.BatchLinks.parse(capped).urls.size > 1) capped else if (capped.any { it.isWhitespace() }) {
+            UrlSecurity.extractFirstUrl(capped) ?: capped
+        } else capped
+        _state.update {
+            if (it.analyzing) it else it.copy(
+                input = input,
+                detected = detect(input),
+                error = null,
+                errorRaw = null,
+                suggestion = it.suggestion.takeIf { input.isBlank() },
+            )
+        }
     }
 
     /** Clipboard peek: offered as a chip the user taps, never auto-filled. */
     fun offerClipboard(text: String?) {
         val url = if (com.fetchly.app.domain.batch.BatchLinks.parse(text.orEmpty()).urls.size > 1) text!!.take(128 * 1024 + 1) else UrlSecurity.extractFirstUrl(text) ?: return
         _state.update {
-            if (it.input.isBlank() && it.suggestion == null) it.copy(suggestion = url) else it
+            if (!it.analyzing && it.input.isBlank() && it.suggestion == null) it.copy(suggestion = url) else it
         }
     }
 
     fun acceptSuggestion() {
         _state.update {
+            if (it.analyzing || it.input.isNotBlank()) return@update it
             val url = it.suggestion ?: return@update it
             it.copy(input = url, detected = detect(url), suggestion = null, error = null, errorRaw = null)
         }

@@ -118,7 +118,7 @@ class DownloadsViewModel(
             val done = mutableListOf<HistoryEntry>()
             for (stored in entries) {
                 val work = works[stored.id]
-                val interrupted = stored.status in setOf(DownloadStatus.RUNNING, DownloadStatus.QUEUED) &&
+                val interrupted = stored.status == DownloadStatus.RUNNING &&
                     work?.finished == true && (work.failed || work.cancelled)
                 val entry = if (interrupted) stored.copy(status = DownloadStatus.FAILED,
                     errorMessage = "The download was interrupted. Retry to continue.",
