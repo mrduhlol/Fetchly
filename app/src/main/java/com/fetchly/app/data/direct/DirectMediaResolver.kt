@@ -1,5 +1,6 @@
 package com.fetchly.app.data.direct
 
+import com.fetchly.app.data.download.withDownloadCancellation
 import com.fetchly.app.domain.util.MimeTypes
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -51,10 +52,12 @@ class DirectMediaResolver(
         // HEAD and its fallback share one budget. An unknown shared link must
         // not wait twice for a dead probe before the real extractor starts.
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
-        fun execute(request: Request): Response {
+        suspend fun execute(request: Request): Response {
             val call = client.newCall(request)
             call.timeout().deadlineNanoTime(deadline)
-            return call.execute()
+            return withDownloadCancellation(call::cancel) {
+                call.execute()
+            }
         }
         val head = runCatching {
             execute(Request.Builder().url(url).head().build())
@@ -90,6 +93,7 @@ class DirectMediaResolver(
             val total = contentRange.substringAfterLast('/', "").trim()
             if (total.isNotEmpty() && total != "*") return total.toLongOrNull()
         }
+        if (response.code == 206) return null
         return response.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0 }
     }
 
@@ -98,7 +102,7 @@ class DirectMediaResolver(
         val encoded = FILENAME_STAR.find(value)?.groupValues?.get(1)?.trim()?.trim('"')
         if (!encoded.isNullOrBlank()) {
             val name = encoded.substringAfter("''", encoded)
-            return runCatching { URLDecoder.decode(name, "UTF-8") }
+            return runCatching { URLDecoder.decode(name.replace("+", "%2B"), "UTF-8") }
                 .getOrNull()?.takeIf { it.isNotBlank() }
         }
         val plain = FILENAME.find(value)?.groupValues?.get(1)?.trim()?.trim('"')
