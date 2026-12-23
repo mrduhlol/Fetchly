@@ -10,7 +10,7 @@ Paste a public media link, pick a quality, save it to your device.
 
 <p><a href="https://github.com/mrduhlol/Fetchly/releases/latest/download/fetchly.apk"><img src="docs/download-main-v2.png" width="320" alt="Download Fetchly APK for Android 10 and later" /></a></p>
 
-<sub>v2.4.7 · 120.71 MB · Android 10 (API 29)+ · <a href="docs/release-notes/v2.4.7.md">Release notes</a></sub>
+<sub>v2.4.10 · 122.45 MB · Android 10 (API 29)+ · <a href="docs/release-notes/v2.4.10.md">Release notes</a></sub>
 
 **One-time reinstall from v2.3:** the published v2.3 APK used a different signing certificate. Uninstall it before installing the latest version. Uninstalling clears settings and in-app history; back up anything needed first. Version 2.4 pins and verifies the persistent signing key for future updates. [Release notes](docs/release-notes/v2.4.7.md) explain the correction.
 
@@ -30,11 +30,11 @@ No backend, no account, no API key, no configuration. Resolution, downloading an
 
 <p><a href="https://github.com/mrduhlol/Fetchly/releases/latest/download/fetchly-lite.apk"><img src="docs/lite/assets/lite-download.png" width="320" alt="Download Fetchly Lite APK for Android 10 and later" /></a></p>
 
-<p><sub>v2.4.7-lite · 66.55 MB · Android 10 (API 29)+ · 64-bit ARM · <a href="docs/release-notes/v2.4.7-lite.md">Release notes</a></sub></p>
+<p><sub>v2.4.10-lite · 67.27 MB · Android 10 (API 29)+ · 64-bit ARM · <a href="docs/release-notes/v2.4.10-lite.md">Release notes</a></sub></p>
 
 </div>
 
-Lite installs alongside Fetchly with its own history and settings. It has Home, Downloads and Library; automatic link detection; a thumbnail format dialog; MP3-only audio choices; selectable attachments from multi-item posts exposed by the extractor; and a fixed Greek pottery interface. Downloads run one at a time. Appearance customization, supported-app lists and ZIP downloads are omitted.
+Lite installs alongside Fetchly with its own history and settings. It has Home, Downloads and Library; automatic link detection; a thumbnail format dialog; MP3-only audio choices; selectable attachments from multi-item posts exposed by the extractor; and the Ivory Apollo Marble Theatre palette. Downloads run one at a time. Appearance customization, supported-app lists and ZIP downloads are omitted.
 
 **Stable download:** the Lite button downloads `fetchly-lite.apk` directly from GitHub Releases, signed with the persistent production certificate. [SHA-256 checksum](https://github.com/mrduhlol/Fetchly/releases/latest/download/fetchly-lite.sha256) · [Release metadata](https://github.com/mrduhlol/Fetchly/releases/latest/download/fetchly-lite-release.json).
 
