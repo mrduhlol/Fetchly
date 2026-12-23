@@ -1,7 +1,9 @@
 package com.fetchly.app.ui.home
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -14,7 +16,15 @@ import com.fetchly.app.ui.components.PlatformIcon
 @Composable
 internal fun SupportedApps() {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Supported apps", style = MaterialTheme.typography.titleMedium)
+        val colors = MaterialTheme.colorScheme
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            HorizontalDivider(Modifier.weight(1f), color = colors.outlineVariant)
+            Text("Supported apps", style = MaterialTheme.typography.titleMedium, color = colors.onBackground)
+            HorizontalDivider(Modifier.weight(1f), color = colors.outlineVariant)
+        }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val columns = ((maxWidth + 10.dp) / 80.dp).toInt().coerceIn(1, 4)
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -27,10 +37,9 @@ internal fun SupportedApps() {
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Box(
-                                    modifier = Modifier.size(58.dp).background(
-                                        MaterialTheme.colorScheme.surfaceContainerLow,
-                                        MaterialTheme.shapes.medium,
-                                    ),
+                                    modifier = Modifier.size(52.dp)
+                                        .background(colors.surfaceContainerLow, MaterialTheme.shapes.small)
+                                        .border(1.dp, colors.outlineVariant, MaterialTheme.shapes.small),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     PlatformIcon(
@@ -40,7 +49,12 @@ internal fun SupportedApps() {
                                         modifier = Modifier.size(40.dp),
                                     )
                                 }
-                                Text(app.label, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
+                                Text(
+                                    app.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    textAlign = TextAlign.Center,
+                                    color = colors.onBackground,
+                                )
                             }
                         }
                         repeat(columns - apps.size) { Spacer(Modifier.weight(1f)) }

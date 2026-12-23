@@ -1,7 +1,5 @@
 package com.fetchly.app.ui.components
 
-import com.fetchly.app.ui.components.PlaqueButton
-
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -15,6 +13,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.fetchly.app.ui.theme.ApolloActionEdge
+import com.fetchly.app.ui.theme.ApolloActionFill
+import com.fetchly.app.ui.theme.ApolloActionInk
 
 /** The one big button; shows a spinner and honest "Fetching…" while busy. */
 @Composable
@@ -23,12 +24,13 @@ fun FetchButton(
     enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    containerAlpha: Float = 1f,
 ) {
     PlaqueButton(
         onClick = onClick,
         enabled = enabled && !loading,
-        containerAlpha = containerAlpha,
+        fill = ApolloActionFill,
+        ink = ApolloActionInk,
+        edge = ApolloActionEdge,
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp),
@@ -37,14 +39,14 @@ fun FetchButton(
             CircularProgressIndicator(
                 modifier = Modifier.size(18.dp),
                 strokeWidth = 2.dp,
-                color = FetchlyButtonColors.content,
+                color = ApolloActionInk,
             )
             Spacer(Modifier.width(10.dp))
             Text("Fetching…")
         } else {
             Icon(painterResource(R.drawable.ic_stat_download), null, Modifier.size(22.dp))
             Spacer(Modifier.width(10.dp))
-            Text("FETCH MEDIA")
+            Text("Fetch")
         }
     }
 }
