@@ -37,7 +37,7 @@ fun LiteDownloads(vm: DownloadsViewModel, library: Boolean, onFetch: () -> Unit)
     val filtered = DownloadLibrary.filter(history, query, LibraryFilter.valueOf(filterName))
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            ParchmentPanel(Modifier.fillMaxWidth()) {
+            LitePanel(Modifier.fillMaxWidth()) {
                 Text(if (library) "Library" else "Downloads", style = MaterialTheme.typography.headlineMedium)
                 Text(if (library) "The things you chose to keep." else "One at a time. Every byte counts.")
                 if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -58,7 +58,7 @@ fun LiteDownloads(vm: DownloadsViewModel, library: Boolean, onFetch: () -> Unit)
         }
         if (!library) items(state.active, key = { it.entry.id }) { active ->
             val entry = active.entry
-            ParchmentPanel(Modifier.fillMaxWidth()) {
+            LitePanel(Modifier.fillMaxWidth()) {
                 Text(entry.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text("${entry.container.uppercase()} · ${entry.optionLabel}", style = MaterialTheme.typography.bodySmall)
                 Text(active.stageText)
@@ -73,9 +73,9 @@ fun LiteDownloads(vm: DownloadsViewModel, library: Boolean, onFetch: () -> Unit)
                 }
             }
         }
-        if (history.isNotEmpty() && filtered.isEmpty()) item { ParchmentPanel { Text("No items match your search or filter.") } }
+        if (history.isNotEmpty() && filtered.isEmpty()) item { LitePanel { Text("No items match your search or filter.") } }
         items(filtered, key = { it.id }) { entry ->
-            ParchmentPanel(Modifier.fillMaxWidth()) {
+            LitePanel(Modifier.fillMaxWidth()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     AsyncImage(entry.thumbnailUrl, null, Modifier.size(64.dp), contentScale = ContentScale.Crop)
                     Column(Modifier.weight(1f)) {

@@ -1,5 +1,8 @@
 package com.fetchly.app.ui.settings
 
+import com.fetchly.app.ui.theme.TheatreStepShape
+import com.fetchly.app.ui.theme.fetchlyColors
+import com.fetchly.app.ui.components.TheatreBackdrop
 import androidx.compose.material.icons.filled.Settings
 import com.fetchly.app.ui.components.ExternalLinks
 import android.content.Intent
@@ -7,7 +10,6 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -25,7 +27,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -79,6 +80,7 @@ fun SettingsScreen(
     }
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        TheatreBackdrop(Modifier.matchParentSize())
         Column(Modifier.widthIn(max = 640.dp).fillMaxSize()) {
             ScreenTopBar("Settings", onBack = onBack)
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
@@ -206,22 +208,8 @@ fun SettingsScreen(
 @Composable
 fun AppearanceScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
     val theme by viewModel.theme.collectAsStateWithLifecycle()
-    val dark = when (theme) {
-        ThemeChoice.SYSTEM -> isSystemInDarkTheme()
-        ThemeChoice.DARK -> true
-        ThemeChoice.LIGHT -> false
-    }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        androidx.compose.foundation.Image(
-            painter = androidx.compose.ui.res.painterResource(com.fetchly.app.R.drawable.fetchly_appearance_background),
-            contentDescription = null,
-            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-            alignment = Alignment.BottomCenter,
-            modifier = Modifier.matchParentSize(),
-        )
-        Box(Modifier.matchParentSize().background(
-            MaterialTheme.colorScheme.background.copy(alpha = if (dark) 0.12f else 0.84f),
-        ))
+        TheatreBackdrop(Modifier.matchParentSize())
         Column(Modifier.widthIn(max = 640.dp).fillMaxSize()) {
             ScreenTopBar("Appearance", onBack = onBack)
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
@@ -247,12 +235,11 @@ fun AppearanceScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
 @Composable
 private fun PaletteTile(choice: ThemeChoice, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val dark = choice == ThemeChoice.DARK
-    val background = if (dark) com.fetchly.app.ui.theme.DarkBackground else com.fetchly.app.ui.theme.LightBackground
-    val foreground = if (dark) com.fetchly.app.ui.theme.DarkOnBackground else com.fetchly.app.ui.theme.LightOnBackground
+    val palette = fetchlyColors(dark)
     Surface(
         modifier = modifier.selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
-        shape = MaterialTheme.shapes.medium,
-        color = background,
+        shape = TheatreStepShape,
+        color = palette.background,
         border = androidx.compose.foundation.BorderStroke(1.dp,
             if (selected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant),
     ) {
@@ -265,7 +252,7 @@ private fun PaletteTile(choice: ThemeChoice, selected: Boolean, onClick: () -> U
                     androidx.compose.ui.graphics.ColorMatrix().apply { setToSaturation(0f) }),
             )
             Spacer(Modifier.height(8.dp))
-            Text(themeLabel(choice), style = MaterialTheme.typography.labelLarge, color = foreground,
+            Text(themeLabel(choice), style = MaterialTheme.typography.labelLarge, color = palette.onBackground,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
     }
@@ -294,7 +281,7 @@ private fun ActionRow(title: String, subtitle: String, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(14.dp),
+        shape = TheatreStepShape,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline),
     ) {
@@ -333,8 +320,8 @@ private fun Note(text: String) {
 
 private fun themeLabel(choice: ThemeChoice): String = when (choice) {
     ThemeChoice.SYSTEM -> "Follow system"
-    ThemeChoice.LIGHT -> "White (Light)"
-    ThemeChoice.DARK -> "Gold (Dark)"
+    ThemeChoice.LIGHT -> "Ivory (Light)"
+    ThemeChoice.DARK -> "Plum (Dark)"
 }
 
 private fun qualityLabel(choice: DefaultQuality): String = when (choice) {

@@ -1,5 +1,7 @@
 package com.fetchly.app.ui.share
 
+import androidx.compose.foundation.BorderStroke
+import com.fetchly.app.ui.theme.TheatreStepShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,9 +37,14 @@ fun ShareDownloadScreen(state: ShareDownloadState, onKind: (QualityKind) -> Unit
     onRetry: () -> Unit, onDownload: () -> Unit, onCancel: () -> Unit,
     onContainer: (String) -> Unit = {}) {
     val maxHeight = (LocalConfiguration.current.screenHeightDp * .8f).dp
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
+    Surface(
+        shape = TheatreStepShape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+    ) {
         Column(Modifier.fillMaxWidth().heightIn(max = maxHeight).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("Download with Fetchly", style = MaterialTheme.typography.titleLarge)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (state.urls.size > 1) {
                     var sourceMenu by remember { mutableStateOf(false) }

@@ -48,7 +48,7 @@ fun FetchlySplash(ready: Boolean, progress: Float? = null, onFinished: () -> Uni
     }
     val apollo = ImageBitmap.imageResource(R.drawable.fetchly_logo)
     val word = ImageBitmap.imageResource(R.drawable.splash_wordmark)
-    Box(Modifier.fillMaxSize().graphicsLayer { alpha = opacity.value }.background(Color.Black)) {
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = opacity.value }.background(Color(0xFF23151F))) {
         Canvas(Modifier.fillMaxSize()) {
             val s = min(size.width / 2160f, size.height / 3840f)
             val dx = (size.width - 2160f * s) / 2f
@@ -59,7 +59,7 @@ fun FetchlySplash(ready: Boolean, progress: Float? = null, onFinished: () -> Uni
             fun ease(p: Float) = 1f - (1f - p).pow(4)
             translate(dx, dy) { scale(s, s, Offset.Zero) {
                 val awakening = ease(phase(.15f, 1.85f))
-                drawRect(Brush.radialGradient(listOf(Color(0xFF231C12).copy(alpha = awakening), Color.Black), Offset(1080f, 1600f), 1900f), size = Size(2160f, 3840f))
+                drawRect(Brush.radialGradient(listOf(Color(0xFF57354B).copy(alpha = awakening), Color(0xFF23151F)), Offset(1080f, 1600f), 1900f), size = Size(2160f, 3840f))
                 val beam = Path().apply { moveTo(1350f, 0f); lineTo(400f, 2850f); lineTo(1800f, 2850f); close() }
                 drawPath(beam, Brush.verticalGradient(listOf(Color.Transparent, gold.copy(alpha = .045f * awakening), Color.Transparent), 100f, 2800f))
                 drawCircle(Brush.radialGradient(listOf(gold.copy(alpha = .10f * awakening), Color.Transparent), Offset(1080f, 1400f), 1050f), 1050f, Offset(1080f, 1400f))

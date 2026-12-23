@@ -1,5 +1,8 @@
 package com.fetchly.app.ui.components.hud
 
+import com.fetchly.app.ui.theme.ApolloActionEdge
+import com.fetchly.app.ui.theme.ApolloActionFill
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -39,8 +42,6 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.fetchly.app.ui.theme.ActionGold
-import com.fetchly.app.ui.theme.OnActionGold
 import java.util.Collections
 import java.util.Locale
 
@@ -81,10 +82,10 @@ fun SpeedTelemetryHud(state: SpeedTelemetryUiState, modifier: Modifier = Modifie
                 Text(
                     "Peak ${formatBytes(peak)}/s",
                     modifier = Modifier
-                        .shadow(8.dp, CircleShape, ambientColor = ActionGold, spotColor = ActionGold)
-                        .background(ActionGold, CircleShape)
+                        .shadow(8.dp, CircleShape, ambientColor = ApolloActionEdge, spotColor = ApolloActionEdge)
+                        .background(ApolloActionEdge, CircleShape)
                         .padding(horizontal = 10.dp, vertical = 5.dp),
-                    color = OnActionGold,
+                    color = ApolloActionFill,
                     style = type.labelMedium,
                 )
             }
@@ -180,9 +181,9 @@ private fun ThroughputChart(samples: List<Long>, current: Long) {
             lineTo(inset, size.height)
             close()
         }
-        drawPath(area, Brush.verticalGradient(listOf(ActionGold.copy(alpha = 0.35f), Color.Transparent)))
+        drawPath(area, Brush.verticalGradient(listOf(ApolloActionEdge.copy(alpha = 0.35f), Color.Transparent)))
         drawPath(curve, line, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawCircle(ActionGold.copy(alpha = 0.25f), inset, tip)
+        drawCircle(ApolloActionEdge.copy(alpha = 0.25f), inset, tip)
         drawCircle(line, 3.dp.toPx(), tip)
     }
 }
