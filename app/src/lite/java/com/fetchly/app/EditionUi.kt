@@ -1,5 +1,10 @@
 package com.fetchly.app
 
+import com.fetchly.app.ui.components.PlaqueButton
+import com.fetchly.app.ui.components.PlaqueOutlinedButton
+import com.fetchly.app.ui.components.TheatreBackdrop
+import com.fetchly.app.ui.navigation.FetchlyNavigationDock
+import com.fetchly.app.ui.theme.FetchlyTheme
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -22,8 +27,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -49,11 +52,11 @@ object EditionUi {
         val welcomeVm: WelcomeViewModel = viewModel { WelcomeViewModel(graph.settings) }
         val welcome by welcomeVm.state.collectAsStateWithLifecycle()
         val uiScale by graph.settings.uiScale.collectAsStateWithLifecycle(initialValue = UiScale.COMPACT)
-        LiteTheme(uiScale) {
-            Surface(color = Color.Black, modifier = Modifier.fillMaxSize()) {
+        FetchlyTheme(darkTheme = false, uiScale = uiScale) {
+            Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                     when (welcome.completed) {
-                        null -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = Parchment)
+                        null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                         false -> Welcome(welcome.saving, welcome.error, welcomeVm::getStarted)
                         true -> Main(graph, requestNotifications)
                     }
@@ -70,31 +73,30 @@ object EditionUi {
         var buttonVisible by rememberSaveable { mutableStateOf(reducedMotion) }
         LaunchedEffect(Unit) { textVisible = true; if (!reducedMotion) delay(2500); buttonVisible = true }
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val artHeight = maxWidth * (1601f / 720f)
-            val canvasHeight = maxOf(maxHeight, artHeight)
-            val contentTop = minOf(artHeight * .43f, maxHeight * .34f)
+            val canvasHeight = maxHeight
+            val contentTop = maxHeight * 0.22f
             Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                LiteBackdrop(R.drawable.lite_welcome, Modifier.fillMaxWidth().heightIn(min = canvasHeight)) {
+                Box(Modifier.fillMaxWidth().heightIn(min = canvasHeight)) {
+                    TheatreBackdrop(Modifier.matchParentSize())
                     Column(Modifier.align(Alignment.TopCenter).widthIn(max = 480.dp).fillMaxWidth()
                         .padding(top = contentTop, start = 28.dp, end = 28.dp, bottom = 150.dp),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
                         AnimatedVisibility(textVisible, enter = fadeIn(tween(1100))) {
-                            Surface(color = Ink, shape = androidx.compose.foundation.shape.RoundedCornerShape(3.dp)) {
+                            LitePanel {
                                 Column(Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                    Text("FETCHLY LITE", color = Parchment, style = MaterialTheme.typography.headlineMedium)
-                                    Text("Paste. Choose. Fetch.", color = Parchment, style = MaterialTheme.typography.titleLarge)
+                                    Text("FETCHLY LITE", style = MaterialTheme.typography.headlineMedium)
+                                    Text("Paste. Choose. Fetch.", style = MaterialTheme.typography.titleLarge)
                                     Text("Your favorite moments, ready to keep.\nPaste or share a public media link, choose your format, and download.",
-                                        color = Parchment, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                                 }
                             }
                         }
                         AnimatedVisibility(buttonVisible, enter = fadeIn(tween(800))) {
-                            Button(onClick = start, enabled = !saving, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Parchment, contentColor = Ink)) {
+                            PlaqueButton(onClick = start, enabled = !saving, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)) {
                                 Text(if (saving) "Starting…" else "Get started")
                             }
                         }
-                        error?.let { Surface(color = Parchment) { Text(it, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error) } }
+                        error?.let { Surface(color = MaterialTheme.colorScheme.surface) { Text(it, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error) } }
                     }
                 }
             }
@@ -116,15 +118,15 @@ object EditionUi {
             if (settingsOpen) settingsOpen = false else route = "home"
         }
         Column(Modifier.fillMaxSize()) {
-            val art = when (route) { "downloads" -> R.drawable.lite_downloads; "library" -> R.drawable.lite_library; else -> R.drawable.lite_home }
             if (settingsOpen) {
                 val settingsVm: SettingsViewModel = viewModel { SettingsViewModel(graph.settings, graph.history, graph.engine) }
-                Box(Modifier.weight(1f).background(Ink)) { LiteSettings(settingsVm) { settingsOpen = false } }
+                Box(Modifier.weight(1f).background(MaterialTheme.colorScheme.background)) { LiteSettings(settingsVm) { settingsOpen = false } }
             } else {
                 Box(Modifier.weight(1f)) {
                     tabState.SaveableStateProvider(route) {
                         if (route == "home") Home(state, vm) { settingsOpen = true }
-                        else LiteBackdrop(art, Modifier.fillMaxSize()) {
+                        else Box(Modifier.fillMaxSize()) {
+                            TheatreBackdrop(Modifier.matchParentSize())
                             Column {
                                 Header { settingsOpen = true }
                                 LiteDownloads(downloadsVm, route == "library") { route = "home" }
@@ -132,14 +134,7 @@ object EditionUi {
                         }
                     }
                 }
-                NavigationBar(containerColor = Ink, contentColor = Parchment, windowInsets = WindowInsets(0, 0, 0, 0)) {
-                    listOf(Triple("home", "Home", R.drawable.ic_nav_home), Triple("downloads", "Downloads", R.drawable.ic_stat_download), Triple("library", "Library", R.drawable.ic_library_folder)).forEach { (id, label, icon) ->
-                        NavigationBarItem(selected = route == id, onClick = { route = id },
-                            icon = { Icon(painterResource(icon), null, Modifier.size(24.dp)) }, label = { Text(label) },
-                            colors = NavigationBarItemDefaults.colors(selectedIconColor = Parchment, selectedTextColor = Parchment,
-                                unselectedIconColor = Color(0xFFC3A98D), unselectedTextColor = Color(0xFFC3A98D), indicatorColor = Color(0xFF473526)))
-                    }
-                }
+                FetchlyNavigationDock(route = route) { route = it }
             }
         }
         if (state.loading || state.items.isNotEmpty() || state.error != null) LiteFormatDialog(state, vm,
@@ -148,7 +143,7 @@ object EditionUi {
 
     @Composable
     private fun Header(settings: () -> Unit) {
-        ParchmentPanel(Modifier.fillMaxWidth().padding(18.dp)) {
+        LitePanel(Modifier.fillMaxWidth().padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Image(painterResource(R.drawable.fetchly_logo), "Fetchly Lite Hermes logo", Modifier.size(44.dp))
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
@@ -172,20 +167,21 @@ object EditionUi {
                 BatchLinks.parse(current.input).urls.size == 1) { keyboard?.hide(); vm.resolve() }
         }
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val height = maxOf(maxHeight, maxWidth * (1601f / 720f))
+            val height = maxHeight
             Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                LiteBackdrop(R.drawable.lite_home, Modifier.fillMaxWidth().heightIn(min = height)) {
+                Box(Modifier.fillMaxWidth().heightIn(min = height)) {
+                    TheatreBackdrop(Modifier.matchParentSize())
                     Column(Modifier.fillMaxWidth()) {
                         Header(settings)
-                        ParchmentPanel(Modifier.fillMaxWidth().padding(18.dp)) {
+                        LitePanel(Modifier.fillMaxWidth().padding(18.dp)) {
                             Text("Find it.\nKeep it.", style = MaterialTheme.typography.headlineLarge)
                             Text("Your links. Your media.\nSaved right to your phone.")
                             OutlinedTextField(state.input, vm::input, label = { Text("Media link") }, modifier = Modifier.fillMaxWidth(),
                                 singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                                 keyboardActions = KeyboardActions(onGo = { keyboard?.hide(); vm.resolve() }))
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Button(onClick = { clipboard.getText()?.text?.let { vm.resolve(it); keyboard?.hide() } }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Paste") }
-                                OutlinedButton(onClick = { keyboard?.hide(); vm.resolve() }, enabled = state.input.isNotBlank(), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Fetch") }
+                                PlaqueOutlinedButton(onClick = { clipboard.getText()?.text?.let { vm.resolve(it); keyboard?.hide() } }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Paste") }
+                                PlaqueButton(onClick = { keyboard?.hide(); vm.resolve() }, enabled = state.input.isNotBlank(), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Fetch") }
                             }
                             Text("Formats appear automatically when you paste.", style = MaterialTheme.typography.bodySmall)
                         }
@@ -207,6 +203,6 @@ object EditionUi {
         LaunchedEffect(state.complete) { if (state.complete) {
             Toast.makeText(context, state.notice ?: "Added to downloads.", Toast.LENGTH_SHORT).show(); close()
         } }
-        LiteTheme(uiScale) { LiteFormatDialog(state, vm, { requestNotifications(vm::download) }, close, floating = true) }
+        FetchlyTheme(darkTheme = false, uiScale = uiScale) { LiteFormatDialog(state, vm, { requestNotifications(vm::download) }, close, floating = true) }
     }
 }

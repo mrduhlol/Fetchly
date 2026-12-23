@@ -48,7 +48,7 @@ fun LiteSettings(vm: SettingsViewModel, onBack: () -> Unit) {
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        ParchmentPanel(Modifier.fillMaxWidth()) {
+        LitePanel(Modifier.fillMaxWidth()) {
             TextButton(onClick = onBack) { Text("Back") }
             Text("Settings", style = MaterialTheme.typography.headlineMedium)
             Text("App zoom", style = MaterialTheme.typography.titleMedium)

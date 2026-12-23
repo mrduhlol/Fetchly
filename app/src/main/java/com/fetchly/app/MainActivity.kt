@@ -57,8 +57,8 @@ class MainActivity : ComponentActivity() {
             savedInstanceState.getString(STATE_PENDING_VIEW_LINK)?.let { deliverViewLink(it) }
         }
         if (BuildConfig.IS_LITE) {
-            enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-                navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT))
+            enableEdgeToEdge(statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+                navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT))
             setContent { EditionUi.Root(graph) { action ->
                 requestNotificationPermissionIfNeeded()
                 action()
@@ -92,7 +92,7 @@ class MainActivity : ComponentActivity() {
                 if (welcome.completed == true && !splashVisible) requestNotificationPermissionIfNeeded()
             }
             FetchlyAppTheme(darkTheme = dark) {
-                Surface(modifier = Modifier.fillMaxSize()) {
+                Surface(modifier = Modifier.fillMaxSize(), color = androidx.compose.material3.MaterialTheme.colorScheme.background) {
                     Box(Modifier.fillMaxSize()) {
                         Box(modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
                             when (welcome.completed) {

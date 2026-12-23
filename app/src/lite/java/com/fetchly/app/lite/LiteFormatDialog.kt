@@ -1,5 +1,8 @@
 package com.fetchly.app.lite
 
+import androidx.compose.foundation.BorderStroke
+import com.fetchly.app.ui.components.PlaqueButton
+import com.fetchly.app.ui.theme.TheatreStepShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -13,7 +16,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -39,30 +41,15 @@ fun LiteFormatDialog(state: LiteResolveState, vm: LiteResolveViewModel, download
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LiteFormatContent(state: LiteResolveState, vm: LiteResolveViewModel, download: () -> Unit, close: () -> Unit) {
-    val parentColors = MaterialTheme.colorScheme
-    MaterialTheme(
-        colorScheme = parentColors.copy(
-            primary = Parchment,
-            onPrimary = Ink,
-            secondary = Parchment,
-            onSecondary = Ink,
-            background = Ink,
-            onBackground = Parchment,
-            surface = Ink,
-            onSurface = Parchment,
-            surfaceVariant = Color(0xFF38302A),
-            onSurfaceVariant = Parchment,
-            outline = Color(0xFF9B8061),
-            error = Color(0xFFFFB4A9),
-            onError = Color(0xFF571A13),
-        ),
-        typography = MaterialTheme.typography,
-        shapes = MaterialTheme.shapes,
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = TheatreStepShape,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) {
-        Surface(color = Ink, contentColor = Parchment, shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp)) {
-            Column(Modifier.widthIn(max = 440.dp).heightIn(max = 720.dp).verticalScroll(rememberScrollState())
-                .padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.widthIn(max = 440.dp).heightIn(max = 720.dp).verticalScroll(rememberScrollState())
+            .padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Choose your download", style = MaterialTheme.typography.headlineSmall)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             if (state.loading) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text(state.stage)
@@ -133,11 +120,10 @@ private fun LiteFormatContent(state: LiteResolveState, vm: LiteResolveViewModel,
             }
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (state.error != null && state.items.isEmpty()) TextButton(onClick = { vm.resolve() }, enabled = !state.loading) { Text("Retry") }
-            Button(onClick = download, enabled = state.canDownload, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+            PlaqueButton(onClick = download, enabled = state.canDownload, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
                 Text(if (state.adding) "Adding…" else if (state.items.size > 1) "Download selected (${state.selected.size})" else "Download")
             }
             TextButton(onClick = close, enabled = !state.adding, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Cancel") }
-            }
         }
     }
 }

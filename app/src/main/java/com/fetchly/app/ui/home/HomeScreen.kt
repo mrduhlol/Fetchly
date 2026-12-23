@@ -36,7 +36,6 @@ import com.fetchly.app.domain.platform.PlatformDetector
 import com.fetchly.app.ui.components.FetchButton
 import com.fetchly.app.ui.components.PlaqueOutlinedButton
 import com.fetchly.app.ui.theme.TheatreStepShape
-import com.fetchly.app.ui.theme.apolloTheatre
 import com.fetchly.app.ui.components.StatusCard
 import com.fetchly.app.ui.components.RecoveryActions
 import com.fetchly.app.ui.components.UrlInput
@@ -67,100 +66,98 @@ fun HomeScreen(
     LaunchedEffect(state.batchReady) {
         if (state.batchReady) { viewModel.consumeBatchReady(); onOpenBatch() }
     }
-    val colors = MaterialTheme.colorScheme.apolloTheatre()
-    MaterialTheme(colorScheme = colors) {
-        BoxWithConstraints(
-            Modifier.fillMaxSize().background(colors.background).imePadding(),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            Column(Modifier.width(maxWidth.coerceAtMost(640.dp)).fillMaxHeight().verticalScroll(rememberScrollState())) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Image(painterResource(R.drawable.fetchly_logo), null, Modifier.size(36.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            "Fetchly",
-                            color = colors.onBackground,
-                            style = MaterialTheme.typography.titleLarge.copy(fontFamily = DisplayFontFamily),
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(onClick = onOpenSettings) {
-                            Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = colors.onBackground)
-                        }
-                    }
-                    HorizontalDivider(color = colors.outlineVariant)
-                    Spacer(Modifier.height(16.dp))
+    val colors = MaterialTheme.colorScheme
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(colors.background).imePadding(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Column(Modifier.width(maxWidth.coerceAtMost(640.dp)).fillMaxHeight().verticalScroll(rememberScrollState())) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Image(painterResource(R.drawable.fetchly_logo), null, Modifier.size(36.dp))
+                    Spacer(Modifier.width(10.dp))
                     Text(
-                        "Download a link",
-                        modifier = Modifier.fillMaxWidth(),
+                        "Fetchly",
                         color = colors.onBackground,
-                        style = MaterialTheme.typography.headlineLarge,
-                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.titleLarge.copy(fontFamily = DisplayFontFamily),
+                        modifier = Modifier.weight(1f),
                     )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Paste a link, choose a format, and save it.",
-                        modifier = Modifier.fillMaxWidth(),
-                        color = colors.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                        textAlign = TextAlign.Center,
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = TheatreStepShape,
-                        color = colors.surface,
-                        border = BorderStroke(1.dp, colors.outline),
-                    ) {
-                        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text("Start with a link", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-                                PlaqueOutlinedButton(
-                                    enabled = !state.analyzing,
-                                    onClick = { clipboard.getText()?.text?.let(viewModel::onInputChange) },
-                                ) {
-                                    Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Paste")
-                                }
-                            }
-                            UrlInput(state.input, viewModel::onInputChange, !state.analyzing, fetch)
-                            state.detected?.let {
-                                Text(detectedLine(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            state.suggestion?.let {
-                                ClipboardSuggestion(it, viewModel::acceptSuggestion, viewModel::dismissSuggestion)
-                            }
-                            FetchButton(loading = state.analyzing, enabled = state.canFetch, onClick = fetch)
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = colors.onBackground)
+                    }
+                }
+                HorizontalDivider(color = colors.outlineVariant)
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    "Download a link",
+                    modifier = Modifier.fillMaxWidth(),
+                    color = colors.onBackground,
+                    style = MaterialTheme.typography.headlineLarge,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Paste a link, choose a format, and save it.",
+                    modifier = Modifier.fillMaxWidth(),
+                    color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(16.dp))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = TheatreStepShape,
+                    color = colors.surface,
+                    border = BorderStroke(1.dp, colors.outline),
+                ) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Start with a link", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
                             PlaqueOutlinedButton(
-                                onClick = viewModel::openBatch,
                                 enabled = !state.analyzing,
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                            ) { Text("Add multiple links") }
-                            state.status?.let { StatusCard(it, isError = false) }
-                            if (state.analyzing) TextButton(onClick = viewModel::cancelFetch) { Text("Cancel") }
-                            state.error?.let {
-                                StatusCard(it, isError = true)
-                                if (com.fetchly.app.domain.security.UrlSecurity.validate(state.input) is com.fetchly.app.domain.security.UrlValidation.Valid) RecoveryActions(
-                                    raw = state.errorRaw ?: it,
-                                    sourceUrl = state.input,
-                                    onRetry = { viewModel.fetch() },
-                                    onOpenSettings = onOpenSettings,
-                                )
+                                onClick = { clipboard.getText()?.text?.let(viewModel::onInputChange) },
+                            ) {
+                                Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Paste")
                             }
                         }
+                        UrlInput(state.input, viewModel::onInputChange, !state.analyzing, fetch)
+                        state.detected?.let {
+                            Text(detectedLine(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        state.suggestion?.let {
+                            ClipboardSuggestion(it, viewModel::acceptSuggestion, viewModel::dismissSuggestion)
+                        }
+                        FetchButton(loading = state.analyzing, enabled = state.canFetch, onClick = fetch)
+                        PlaqueOutlinedButton(
+                            onClick = viewModel::openBatch,
+                            enabled = !state.analyzing,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        ) { Text("Add multiple links") }
+                        state.status?.let { StatusCard(it, isError = false) }
+                        if (state.analyzing) TextButton(onClick = viewModel::cancelFetch) { Text("Cancel") }
+                        state.error?.let {
+                            StatusCard(it, isError = true)
+                            if (com.fetchly.app.domain.security.UrlSecurity.validate(state.input) is com.fetchly.app.domain.security.UrlValidation.Valid) RecoveryActions(
+                                raw = state.errorRaw ?: it,
+                                sourceUrl = state.input,
+                                onRetry = { viewModel.fetch() },
+                                onOpenSettings = onOpenSettings,
+                            )
+                        }
                     }
-                    Spacer(Modifier.height(16.dp))
-                    SupportedApps()
                 }
-                ApolloTheatreArtwork()
-                Text(
-                    "© mrduhlol",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onBackground,
-                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp),
-                )
+                Spacer(Modifier.height(16.dp))
+                SupportedApps()
             }
+            ApolloTheatreArtwork()
+            Text(
+                "© mrduhlol",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onBackground,
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp),
+            )
         }
     }
 }

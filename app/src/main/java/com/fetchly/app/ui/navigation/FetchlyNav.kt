@@ -43,7 +43,6 @@ import com.fetchly.app.ui.result.ResultViewModel
 import com.fetchly.app.ui.settings.SettingsScreen
 import com.fetchly.app.ui.settings.SettingsViewModel
 import com.fetchly.app.ui.theme.TheatreStepShape
-import com.fetchly.app.ui.theme.apolloTheatre
 
 object Routes {
     const val BATCH = "batch"
@@ -178,7 +177,7 @@ fun FetchlyNav(graph: AppGraph, navController: NavHostController = rememberNavCo
 
 /** Shared inset surface; selection moves without shifting the tab targets or labels. */
 @Composable
-private fun FetchlyNavigationDock(route: String?, onNavigate: (String) -> Unit) {
+internal fun FetchlyNavigationDock(route: String?, onNavigate: (String) -> Unit) {
     val destinations = listOf(
         Triple(Routes.HOME, "Home", R.drawable.ic_nav_home),
         Triple(Routes.DOWNLOADS, "Downloads", R.drawable.ic_stat_download),
@@ -191,7 +190,7 @@ private fun FetchlyNavigationDock(route: String?, onNavigate: (String) -> Unit) 
         label = "Navigation underline",
     )
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val colors = MaterialTheme.colorScheme.apolloTheatre()
+    val colors = MaterialTheme.colorScheme
     Box(Modifier.fillMaxWidth().background(colors.background), contentAlignment = Alignment.Center) {
         Surface(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)

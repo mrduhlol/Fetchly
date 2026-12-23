@@ -13,9 +13,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.fetchly.app.ui.theme.ApolloActionEdge
-import com.fetchly.app.ui.theme.ApolloActionFill
-import com.fetchly.app.ui.theme.ApolloActionInk
 
 /** The one big button; shows a spinner and honest "Fetching…" while busy. */
 @Composable
@@ -28,9 +25,6 @@ fun FetchButton(
     PlaqueButton(
         onClick = onClick,
         enabled = enabled && !loading,
-        fill = ApolloActionFill,
-        ink = ApolloActionInk,
-        edge = ApolloActionEdge,
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp),
@@ -39,7 +33,7 @@ fun FetchButton(
             CircularProgressIndicator(
                 modifier = Modifier.size(18.dp),
                 strokeWidth = 2.dp,
-                color = ApolloActionInk,
+                color = FetchlyButtonColors.content,
             )
             Spacer(Modifier.width(10.dp))
             Text("Fetching…")

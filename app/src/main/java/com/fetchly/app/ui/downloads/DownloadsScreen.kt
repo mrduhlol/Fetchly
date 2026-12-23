@@ -1,5 +1,7 @@
 package com.fetchly.app.ui.downloads
 
+import com.fetchly.app.ui.theme.TheatreStepShape
+import com.fetchly.app.ui.components.TheatreBackdrop
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 
@@ -18,7 +20,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -50,9 +51,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.foundation.Image
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -85,8 +83,6 @@ private fun DownloadsContent(
     viewModel: DownloadsViewModel, onBack: () -> Unit, initialNotice: String?,
     onOpenSettings: () -> Unit, onChooseFormat: (String) -> Unit, libraryOnly: Boolean,
 ) {
-    val premiumBackground = !libraryOnly && !com.fetchly.app.BuildConfig.IS_LITE
-    val darkArtwork = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val state by viewModel.state.collectAsStateWithLifecycle()
     var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var filterName by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("ALL") }
@@ -116,17 +112,7 @@ private fun DownloadsContent(
     }
 
     Box(Modifier.fillMaxSize()) {
-    if (premiumBackground) {
-        Image(
-            painter = painterResource(if (darkArtwork) R.drawable.fetchly_downloads else R.drawable.fetchly_downloads_light),
-            contentDescription = null,
-            modifier = Modifier.matchParentSize(),
-            // Crop uniformly rather than stretching. Keep Hermes at the bottom right.
-            contentScale = ContentScale.Crop,
-            alignment = Alignment.BottomEnd,
-            alpha = 0.75f,
-        )
-    }
+    TheatreBackdrop(Modifier.matchParentSize())
     Column(Modifier.widthIn(max = 640.dp).fillMaxSize().align(Alignment.TopCenter)) {
         ScreenTopBar(if (libraryOnly) "Library" else "Downloads", onBack = onBack)
 
@@ -148,9 +134,6 @@ private fun DownloadsContent(
                 subtitle = if (libraryOnly) "Saved videos, audio and images appear here after a download completes." else "Download a link to see its progress and saved file here.",
                 modifier = Modifier.weight(1f),
             )
-            if (libraryOnly) Image(painterResource(R.drawable.fetchly_library), contentDescription = null,
-                modifier = Modifier.fillMaxWidth().height(180.dp), contentScale = ContentScale.Fit)
-            else if (!premiumBackground) com.fetchly.app.ui.components.TempleArtwork(Modifier.fillMaxWidth().height(140.dp))
             return@Column
         }
 
@@ -161,7 +144,7 @@ private fun DownloadsContent(
             if (!libraryOnly && state.active.isNotEmpty()) {
                 item { SectionHeader("Downloading (${state.active.size})", horizontalPadding = 0.dp) }
                 items(state.active, key = { it.entry.id }) { active ->
-                    ActiveCard(active = active, translucent = premiumBackground, enabled = active.entry.id !in busy, onCancel = { viewModel.cancel(active.entry.id) }, onPause = { if (active.entry.status == DownloadStatus.PAUSED) viewModel.retry(active.entry.id) else viewModel.pause(active.entry.id) })
+                    ActiveCard(active = active, enabled = active.entry.id !in busy, onCancel = { viewModel.cancel(active.entry.id) }, onPause = { if (active.entry.status == DownloadStatus.PAUSED) viewModel.retry(active.entry.id) else viewModel.pause(active.entry.id) })
                     Spacer(Modifier.height(8.dp))
                 }
             }
@@ -186,7 +169,6 @@ private fun DownloadsContent(
                 items(library, key = { it.id }) { entry ->
                     HistoryRow(
                         entry = entry,
-                        translucent = premiumBackground,
                         onOpenDetails = { detailsFor = entry },
                         onRetry = { viewModel.retry(entry.id) },
                         onOpen = { openFile(entry) },
@@ -280,13 +262,13 @@ private fun LibraryCategories(history: List<HistoryEntry>, selected: LibraryFilt
 }
 
 @Composable
-private fun ActiveCard(active: ActiveDownload, translucent: Boolean, enabled: Boolean, onCancel: () -> Unit, onPause: () -> Unit) {
+private fun ActiveCard(active: ActiveDownload, enabled: Boolean, onCancel: () -> Unit, onPause: () -> Unit) {
     val paused = active.entry.status == DownloadStatus.PAUSED
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = TheatreStepShape,
         border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (translucent) 0.72f else 1f),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -343,7 +325,6 @@ private fun ActiveCard(active: ActiveDownload, translucent: Boolean, enabled: Bo
 @Composable
 private fun HistoryRow(
     entry: HistoryEntry,
-    translucent: Boolean,
     onOpenDetails: () -> Unit,
     onRetry: () -> Unit,
     onOpen: () -> Unit,
@@ -352,9 +333,9 @@ private fun HistoryRow(
     Surface(
         onClick = onOpenDetails,
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = TheatreStepShape,
         border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (translucent) 0.72f else 1f),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),

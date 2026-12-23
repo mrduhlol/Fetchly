@@ -1,5 +1,6 @@
 package com.fetchly.app.ui.welcome
 
+import com.fetchly.app.ui.components.TheatreBackdrop
 import com.fetchly.app.ui.components.PlaqueButton
 
 import androidx.compose.foundation.Image
@@ -25,6 +26,7 @@ import com.fetchly.app.ui.components.FetchlyButtonColors
 @Composable
 fun WelcomeScreen(state: WelcomeUiState, onGetStarted: () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        TheatreBackdrop(Modifier.matchParentSize())
         val artHeight = (maxHeight * 0.52f).coerceAtMost(420.dp)
         Column(
             Modifier.widthIn(max = 480.dp).fillMaxSize()
