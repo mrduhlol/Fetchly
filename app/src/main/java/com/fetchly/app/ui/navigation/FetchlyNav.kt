@@ -8,7 +8,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -43,6 +42,8 @@ import com.fetchly.app.ui.result.ResultScreen
 import com.fetchly.app.ui.result.ResultViewModel
 import com.fetchly.app.ui.settings.SettingsScreen
 import com.fetchly.app.ui.settings.SettingsViewModel
+import com.fetchly.app.ui.theme.TheatreStepShape
+import com.fetchly.app.ui.theme.apolloTheatre
 
 object Routes {
     const val BATCH = "batch"
@@ -70,7 +71,6 @@ fun FetchlyNav(graph: AppGraph, navController: NavHostController = rememberNavCo
                 viewModel = viewModel,
                 onOpenBatch = { navController.navigate(Routes.BATCH) },
                 onOpenResult = { navController.navigate(Routes.RESULT) },
-                onOpenDownloads = { navController.navigate(Routes.DOWNLOADS) },
                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },
             )
         }
@@ -191,15 +191,15 @@ private fun FetchlyNavigationDock(route: String?, onNavigate: (String) -> Unit) 
         label = "Navigation underline",
     )
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val colors = MaterialTheme.colorScheme
+    val colors = MaterialTheme.colorScheme.apolloTheatre()
     Box(Modifier.fillMaxWidth().background(colors.background), contentAlignment = Alignment.Center) {
         Surface(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                 .widthIn(max = 600.dp)
                 .fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = TheatreStepShape,
             color = colors.surfaceContainerLow,
-            border = BorderStroke(0.5.dp, colors.outlineVariant),
+            border = BorderStroke(1.dp, colors.outline),
         ) {
             Box(Modifier.padding(horizontal = 6.dp)) {
                 Row(

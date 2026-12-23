@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
@@ -20,7 +21,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fetchly.app.ui.theme.ActionGoldEdge
-import com.fetchly.app.ui.theme.OnActionGold
 import kotlin.math.sqrt
 
 private val PlaqueShape = CutCornerShape(10.dp)
@@ -32,6 +32,9 @@ fun PlaqueButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     containerAlpha: Float = 1f,
+    fill: Color = FetchlyButtonColors.container,
+    ink: Color = FetchlyButtonColors.content,
+    edge: Color = ActionGoldEdge,
     content: @Composable RowScope.() -> Unit,
 ) {
     Surface(
@@ -39,9 +42,9 @@ fun PlaqueButton(
         enabled = enabled,
         modifier = modifier.semantics { role = Role.Button },
         shape = PlaqueShape,
-        color = FetchlyButtonColors.container.copy(alpha = containerAlpha.coerceIn(0f, 1f) * if (enabled) 1f else 0.60f),
-        contentColor = FetchlyButtonColors.content.copy(alpha = if (enabled) 1f else 0.55f),
-        border = BorderStroke(1.dp, ActionGoldEdge.copy(alpha = if (enabled) 1f else 0.45f)),
+        color = fill.copy(alpha = containerAlpha.coerceIn(0f, 1f) * if (enabled) 1f else 0.60f),
+        contentColor = ink.copy(alpha = if (enabled) 1f else 0.55f),
+        border = BorderStroke(1.dp, edge.copy(alpha = if (enabled) 1f else 0.45f)),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
     ) {
@@ -65,7 +68,7 @@ fun PlaqueButton(
                         }
                         onDrawWithContent {
                             drawContent()
-                            drawPath(frame, OnActionGold.copy(alpha = if (enabled) 0.24f else 0.12f),
+                            drawPath(frame, ink.copy(alpha = if (enabled) 0.24f else 0.12f),
                                 style = Stroke(width = 0.75.dp.toPx()))
                         }
                     }.padding(horizontal = 20.dp, vertical = 12.dp),
