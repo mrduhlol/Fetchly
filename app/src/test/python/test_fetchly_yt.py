@@ -307,6 +307,157 @@ class BridgeTests(unittest.TestCase):
             {'url': 'small', 'width': 100}, {'url': 'large', 'width': 1000}, {'width': 2000}]})
         self.assertEqual('large', result['thumbnail'])
 
+    def test_download_rejects_unsafe_prefixes(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(bridge, 'yt_dlp') as engine:
+            for bad in ('', '.', '..', 'a..b', '../escape', 'sub/file', 'sub\\file',
+                        'item%(ext)s', 'a' * 121, None):
+                result = json.loads(bridge.download('https://example.com/v', 'best', directory, bad, None))
+                self.assertFalse(result['ok'], msg=bad)
+                self.assertFalse(result['cancelled'], msg=bad)
+            engine.YoutubeDL.assert_not_called()
+
+    def test_x_photos_guards_missing_extension_and_uses_format_query(self):
+        photos = bridge._x_photos({'full_text': 'Photos', 'extended_entities': {'media': [
+            {'type': 'photo', 'media_url_https': 'https://pbs.twimg.com/media/noext'},
+            {'type': 'photo', 'media_url_https': 'https://pbs.twimg.com/media/noext?format=png'},
+            {'type': 'photo', 'media_url_https': 'https://pbs.twimg.com/media/hasext.webp'},
+            {'type': 'photo', 'media_url_https': 'https://pbs.twimg.com/media/trailingdot.'},
+        ]}})
+        self.assertEqual(['jpg', 'png', 'webp', 'jpg'], [p['formats'][0]['ext'] for p in photos])
+
+    def test_duration_parsing_handles_float_strings_and_invalid_values(self):
+        for raw, expected in (('12.5', 12), (19.9, 19), ('bad', 0), (None, 0), ('-5', 0), (float('nan'), 0)):
+            bridge._MEDIA_CACHE.clear()
+            result, _ = self.extract({'title': 'Clip', 'url': 'https://cdn.example/v.mp4',
+                                      'ext': 'mp4', 'duration': raw})
+            self.assertTrue(result['ok'], msg=raw)
+            self.assertEqual(expected, result['duration'], msg=raw)
+        entry = bridge._clean_entry({'title': 'Clip', 'duration': '42.7',
+                                     'url': 'https://cdn.example/v.mp4', 'ext': 'mp4'})
+        self.assertEqual(42, entry['duration'])
+
+    def test_clean_format_treats_non_positive_filesize_and_tbr_as_missing(self):
+        with_clen = bridge._clean_format({'ext': 'mp4', 'filesize': 0,
+                                          'url': 'https://example.com/v?clen=54321'})
+        self.assertEqual(54321, with_clen['filesize'])
+        with_approx = bridge._clean_format({'ext': 'mp4', 'filesize': -1, 'filesize_approx': 9999})
+        self.assertIsNone(with_approx['filesize'])
+        self.assertEqual(9999, with_approx['filesize_approx'])
+        from_parts = bridge._clean_format({'ext': 'mp4', 'filesize': 0, 'filesize_approx': 0,
+                                           'tbr': 0, 'vbr': 800, 'abr': 200}, 40)
+        self.assertEqual(5_000_000, from_parts['filesize_approx'])
+        neg_tbr = bridge._clean_format({'ext': 'mp4', 'tbr': -5, 'vbr': 1000}, 60)
+        self.assertEqual(7_500_000, neg_tbr['filesize_approx'])
+
+    def test_clean_format_video_abr_and_empty_ext_handling(self):
+        explicit_video = bridge._clean_format({'ext': 'mp4', 'vcodec': 'h264', 'abr': 128}, 60)
+        self.assertIsNone(explicit_video['filesize_approx'])
+        unknown_video = bridge._clean_format({'ext': 'mp4', 'abr': 128}, 60)
+        self.assertIsNone(unknown_video['filesize_approx'])
+        audio_only = bridge._clean_format({'ext': 'm4a', 'abr': 128}, 60)
+        self.assertEqual(960_000, audio_only['filesize_approx'])
+        empty_ext = bridge._clean_format({'ext': ''})
+        self.assertEqual('unknown', empty_ext['vcodec'])
+
+    def test_cached_download_retries_only_on_expired_or_transport_errors(self):
+        url = 'https://example.com/post'
+        for non_retryable in (
+            OSError('No space left on device'),
+            Exception('HTTP Error 429: Too Many Requests'),
+            Exception('Requested format is not available'),
+        ):
+            with tempfile.TemporaryDirectory() as directory, patch.object(bridge, 'yt_dlp') as engine:
+                downloader = engine.YoutubeDL.return_value.__enter__.return_value
+                downloader.extract_info.return_value = {'title': 'Clip', 'url': 'https://cdn.example/v.mp4', 'ext': 'mp4'}
+                bridge.extract(url)
+                downloader.process_ie_result.side_effect = non_retryable
+                result = json.loads(bridge.download(url, 'best', directory, 'media', None))
+                self.assertFalse(result['ok'], msg=non_retryable)
+                downloader.download.assert_not_called()
+
+        for retryable in (
+            Exception('HTTP Error 403: Forbidden'),
+            Exception('Connection reset by peer'),
+        ):
+            with tempfile.TemporaryDirectory() as directory, patch.object(bridge, 'yt_dlp') as engine:
+                downloader = engine.YoutubeDL.return_value.__enter__.return_value
+                downloader.extract_info.return_value = {'title': 'Clip', 'url': 'https://cdn.example/v.mp4', 'ext': 'mp4'}
+                bridge.extract(url)
+                downloader.process_ie_result.side_effect = retryable
+                bridge.download(url, 'best', directory, 'media', None)
+                downloader.download.assert_called_once_with([url])
+
+    def test_download_rejects_invalid_and_out_of_bounds_playlist_items(self):
+        url = 'https://x.com/person/status/123'
+        with tempfile.TemporaryDirectory() as directory, patch.object(bridge, 'yt_dlp') as engine:
+            for selector in ('x-entry-0::hd', 'x-entry--1::hd', 'x-entry-abc::hd'):
+                result = json.loads(bridge.download(url, selector, directory, 'item', None))
+                self.assertFalse(result['ok'], msg=selector)
+            engine.YoutubeDL.assert_not_called()
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(bridge, 'yt_dlp') as engine:
+            downloader = engine.YoutubeDL.return_value.__enter__.return_value
+            downloader.extract_info.return_value = {
+                '_type': 'playlist',
+                'entries': [
+                    {'title': 'One', 'url': 'https://cdn.example/1.mp4', 'ext': 'mp4'},
+                    {'title': 'Two', 'url': 'https://cdn.example/2.mp4', 'ext': 'mp4'},
+                ],
+            }
+            bridge.extract(url)
+            result = json.loads(bridge.download(url, 'x-entry-3::hd', directory, 'item', None))
+            self.assertFalse(result['ok'])
+            downloader.process_ie_result.assert_not_called()
+            downloader.download.assert_not_called()
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(bridge, 'yt_dlp') as engine:
+            downloader = engine.YoutubeDL.return_value.__enter__.return_value
+            downloader.extract_info.return_value = {
+                'title': 'Single', 'url': 'https://cdn.example/1.mp4', 'ext': 'mp4',
+            }
+            bridge.extract('https://x.com/person/status/456')
+            result = json.loads(bridge.download('https://x.com/person/status/456', 'x-entry-2::hd', directory, 'item', None))
+            self.assertFalse(result['ok'])
+            downloader.process_ie_result.assert_not_called()
+
+    def test_media_cache_uses_lru_eviction_and_prunes_expired_entries(self):
+        from collections import OrderedDict
+        self.assertIsInstance(bridge._MEDIA_CACHE, OrderedDict)
+        with patch.object(bridge.time, 'monotonic', return_value=1000.0):
+            for i in range(8):
+                bridge._remember_media(f'https://example.com/{i}', {}, '{}')
+        with patch.object(bridge.time, 'monotonic', return_value=1010.0):
+            self.assertIsNotNone(bridge._cached_media('https://example.com/0', bridge._PREVIEW_TTL))
+            bridge._remember_media('https://example.com/8', {}, '{}')
+        self.assertIn('https://example.com/0', bridge._MEDIA_CACHE)
+        self.assertNotIn('https://example.com/1', bridge._MEDIA_CACHE)
+
+        # Entry expired for preview TTL stays available for download TTL until _DOWNLOAD_TTL passes.
+        with patch.object(bridge.time, 'monotonic', return_value=1060.0):
+            self.assertIsNone(bridge._cached_media('https://example.com/0', bridge._PREVIEW_TTL))
+            self.assertIsNotNone(bridge._cached_media('https://example.com/0', bridge._DOWNLOAD_TTL))
+
+        # Expired entries older than _DOWNLOAD_TTL are pruned on insert.
+        with patch.object(bridge.time, 'monotonic', return_value=2000.0):
+            bridge._remember_media('https://example.com/fresh', {}, '{}')
+        self.assertEqual(['https://example.com/fresh'], list(bridge._MEDIA_CACHE.keys()))
+
+    def test_twitter_override_preserves_primary_status_over_quoted_tweet(self):
+        from yt_dlp.extractor.twitter import TwitterIE
+        downloader = Mock()
+        downloader._fetchly_x_status = None
+        bridge._register_extractors(downloader, 'https://x.com/person/status/123')
+        extractor = downloader.add_info_extractor.call_args.args[0]
+        extractor._downloader = downloader
+        primary = {'id_str': '123', 'full_text': 'Primary tweet'}
+        quoted = {'id_str': '999', 'full_text': 'Quoted tweet'}
+        with patch.object(TwitterIE, '_extract_status', side_effect=[{}, primary, quoted]):
+            extractor._extract_status('000')
+            self.assertIsNone(downloader._fetchly_x_status)
+            extractor._extract_status('123')
+            extractor._extract_status('999')
+        self.assertEqual(primary, downloader._fetchly_x_status)
+
 
 if __name__ == '__main__':
     unittest.main()

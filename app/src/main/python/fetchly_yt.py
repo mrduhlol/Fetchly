@@ -14,8 +14,10 @@ Contract (see YtDlpMapper.kt for the consumer):
                   | {"ok":false,"cancelled":true,"error":"Cancelled."}
 """
 
-import json
+from collections import OrderedDict
 import copy
+import json
+import math
 import threading
 import os
 import re
@@ -35,16 +37,21 @@ JS_RUNTIMES_DISABLED = {}
 _PROGRESS_MIN_INTERVAL = 0.2  # seconds between progress JNI calls
 
 
-_MEDIA_CACHE = {}
+_MEDIA_CACHE = OrderedDict()
 _CACHE_LOCK = threading.Lock()
 _PREVIEW_TTL = 30.0
 _DOWNLOAD_TTL = 300.0
+_SAFE_PREFIX_RE = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
 
 
 def _cached_media(url, max_age):
+    now = time.monotonic()
     with _CACHE_LOCK:
         item = _MEDIA_CACHE.get(url)
-        if item is not None and time.monotonic() - item["at"] < max_age:
+        if item is None:
+            return None
+        if now - item["at"] < max_age:
+            _MEDIA_CACHE.move_to_end(url)
             return item
         return None
 
@@ -55,10 +62,16 @@ def _forget_media(url):
 
 
 def _remember_media(url, raw_info, preview):
+    now = time.monotonic()
     with _CACHE_LOCK:
-        _MEDIA_CACHE[url] = {"at": time.monotonic(), "info": raw_info, "preview": preview}
+        expired = [key for key, value in _MEDIA_CACHE.items()
+                   if now - value["at"] >= _DOWNLOAD_TTL]
+        for key in expired:
+            _MEDIA_CACHE.pop(key, None)
+        _MEDIA_CACHE[url] = {"at": now, "info": raw_info, "preview": preview}
+        _MEDIA_CACHE.move_to_end(url)
         while len(_MEDIA_CACHE) > 8:
-            _MEDIA_CACHE.pop(next(iter(_MEDIA_CACHE)))
+            _MEDIA_CACHE.popitem(last=False)
 
 
 def warmup():
@@ -179,7 +192,7 @@ def extract(url):
             "ok": True,
             "title": str(info.get("title") or ""),
             "uploader": str(info.get("uploader") or info.get("channel") or ""),
-            "duration": int(info.get("duration") or 0),
+            "duration": _safe_duration(info.get("duration")),
             "thumbnail": _thumbnail(info),
             "width": info.get("width"),
             "height": info.get("height"),
@@ -201,6 +214,9 @@ def download(url, format_id, dest_dir, prefix, hook):
     if yt_dlp is None:
         return json.dumps({"ok": False, "cancelled": False,
                            "error": "yt-dlp is not installed in this build."})
+    if not _is_safe_prefix(prefix):
+        return json.dumps({"ok": False, "cancelled": False,
+                           "error": "Invalid download filename prefix."})
     try:
         dest_dir = os.path.abspath(dest_dir)
         os.makedirs(dest_dir, exist_ok=True)
@@ -239,7 +255,11 @@ def download(url, format_id, dest_dir, prefix, hook):
         try:
             playlist_item = int(selector[len("x-entry-"):])
         except ValueError:
-            playlist_item = None
+            return json.dumps({"ok": False, "cancelled": False,
+                               "error": "Invalid playlist item selector."})
+        if playlist_item < 1:
+            return json.dumps({"ok": False, "cancelled": False,
+                               "error": "Invalid playlist item index."})
     params = _base_params(
         format=selected_format,
         outtmpl=os.path.join(dest_dir, prefix + ".%(ext)s"),
@@ -263,17 +283,31 @@ def download(url, format_id, dest_dir, prefix, hook):
             if cached is not None:
                 raw = cached["info"]
                 entries = _entries(raw)
-                item_index = (playlist_item or 1) - 1
-                selected = entries[item_index] if entries and 0 <= item_index < len(entries) else _first_entry(raw)
+                if playlist_item is not None:
+                    item_index = playlist_item - 1
+                    if entries:
+                        if item_index < 0 or item_index >= len(entries):
+                            return json.dumps({"ok": False, "cancelled": False,
+                                               "error": f"Playlist item {playlist_item} is out of range."})
+                        selected = entries[item_index]
+                    elif playlist_item != 1:
+                        return json.dumps({"ok": False, "cancelled": False,
+                                           "error": f"Playlist item {playlist_item} is out of range."})
+                    else:
+                        selected = _first_entry(raw)
+                else:
+                    selected = entries[0] if entries else _first_entry(raw)
                 # Let yt-dlp choose the exact format using already-resolved URLs,
                 # headers and fragment metadata, rather than resolving the page again.
                 try:
                     ydl.process_ie_result(copy.deepcopy(selected), download=True)
                 except FetchlyCancelled:
                     raise
-                except Exception:
+                except Exception as exc:
                     if hook is not None and hook.shouldCancel():
                         raise FetchlyCancelled()
+                    if not _should_retry_fresh_download(exc):
+                        raise
                     # Expired signed URLs or guest cookies require a fresh source
                     # resolution. Successful cached transfers never take this path.
                     _forget_media(url)
@@ -299,6 +333,76 @@ def download(url, format_id, dest_dir, prefix, hook):
 
 
 # ---------------------------------------------------------------- helpers
+
+
+def _is_safe_prefix(prefix):
+    return (isinstance(prefix, str)
+            and prefix != "."
+            and ".." not in prefix
+            and _SAFE_PREFIX_RE.fullmatch(prefix) is not None)
+
+
+def _safe_duration(value):
+    if value is None or value == "":
+        return 0
+    try:
+        parsed = float(value)
+        return max(0, int(parsed)) if math.isfinite(parsed) else 0
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _positive_int(value):
+    try:
+        parsed = int(value)
+        return parsed if parsed > 0 else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _positive_float(value):
+    try:
+        parsed = float(value)
+        return parsed if math.isfinite(parsed) and parsed > 0 else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _should_retry_fresh_download(exc):
+    if isinstance(exc, OSError):
+        return False
+    message = _error_text(exc).lower()
+    if (re.search(r"\b429\b", message)
+            or "too many requests" in message
+            or "requested format is not available" in message
+            or "format is not available" in message
+            or "no space left" in message
+            or "permission denied" in message
+            or "read-only file system" in message):
+        return False
+    retryable = (
+        "http error 400",
+        "http error 401",
+        "http error 403",
+        "http error 404",
+        "http error 410",
+        "http error 5",
+        "forbidden",
+        "unauthorized",
+        "gone",
+        "expired",
+        "signature",
+        "timed out",
+        "timeout",
+        "connection reset",
+        "connection aborted",
+        "connection refused",
+        "remote end closed",
+        "incomplete read",
+        "unable to download",
+        "temporary failure",
+    )
+    return any(token in message for token in retryable)
 
 
 def _register_extractors(ydl, url=None):
@@ -331,8 +435,10 @@ def _register_twitter(ydl):
     class TwitterIE(BaseTwitterIE):
         def _extract_status(self, *args, **kwargs):
             status = super()._extract_status(*args, **kwargs)
-            # Reuse the response already fetched by the extractor; no extra request.
-            self._downloader._fetchly_x_status = status
+            # Reuse the first status fetched (primary tweet); quoted tweets also
+            # call _extract_status and must not overwrite it.
+            if status and not getattr(self._downloader, "_fetchly_x_status", None):
+                self._downloader._fetchly_x_status = status
             return status
 
     ydl.add_info_extractor(TwitterIE())
@@ -384,12 +490,21 @@ def _x_photos(status):
         if not isinstance(url, str) or not url.startswith("https://pbs.twimg.com/"):
             continue
         url += "&name=orig" if "?" in url else "?name=orig"
+        parsed = urlsplit(url)
+        filename = parsed.path.rsplit("/", 1)[-1]
+        ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+        if not ext:
+            fmt_param = parse_qs(parsed.query).get("format", [None])[0]
+            if isinstance(fmt_param, str) and re.fullmatch(r"[A-Za-z0-9]{1,8}", fmt_param):
+                ext = fmt_param.lower()
+        if not ext:
+            ext = "jpg"
         photos.append({
             "title": status.get("full_text") or status.get("text") or "X photos",
             "uploader": (status.get("user") or {}).get("name"),
             "thumbnail": url,
             "formats": [{"format_id": "direct", "url": url,
-                         "ext": urlsplit(url).path.rsplit(".", 1)[-1].lower(),
+                         "ext": ext,
                          "vcodec": "none", "acodec": "none"}],
         })
     return photos
@@ -398,7 +513,7 @@ def _x_photos(status):
 def _clean_entry(info):
     return {"ok": True, "title": str(info.get("title") or ""),
             "uploader": str(info.get("uploader") or ""),
-            "duration": int(info.get("duration") or 0), "thumbnail": _thumbnail(info),
+            "duration": _safe_duration(info.get("duration")), "thumbnail": _thumbnail(info),
             "width": info.get("width"), "height": info.get("height"),
             "formats": [_clean_format(f, info.get("duration")) for f in _formats(info)]}
 
@@ -415,34 +530,39 @@ def _clean_format(f, duration=None):
     ext = str(f.get("ext") or "").lower()
     is_image = ext in ("jpg", "jpeg", "png", "webp", "gif")
     is_audio = ext in ("mp3", "m4a", "aac", "ogg", "opus", "wav", "flac")
-    is_video = ext in ("mp4", "m4v", "webm", "mkv", "mov", "flv", "avi", "ts")
     # "none" means the extractor confirmed absence; missing metadata means
     # unknown. Do not turn a normal muxed social video into a silent stream.
     video_codec = f.get("vcodec") or (
-        "none" if is_image or is_audio else "unknown" if is_video or f.get("height") else "none")
+        "none" if is_image or is_audio else "unknown")
     audio_codec = f.get("acodec") or ("none" if is_image else "unknown")
-    filesize = f.get("filesize")
+    filesize = _positive_int(f.get("filesize"))
     if filesize is None:
         try:
-            length = parse_qs(urlsplit(f.get("url") or "").query).get("clen", [None])[0]
+            parsed_url = urlsplit(f.get("url") or "")
+            length = parse_qs(parsed_url.query).get("clen", [None])[0]
             if length is None:
-                embedded = re.search(r"(?:^|[;/])clen=(\d+)(?:[;/]|$)", unquote(urlsplit(f.get("url") or "").path))
+                embedded = re.search(r"(?:^|[;/])clen=(\d+)(?:[;/]|$)", unquote(parsed_url.path))
                 length = embedded.group(1) if embedded else None
-            if length is not None and int(length) > 0:
-                filesize = int(length)
+            filesize = _positive_int(length)
         except (ValueError, TypeError):
             pass
-    filesize_approx = f.get("filesize_approx")
-    if filesize is None and filesize_approx is None and duration:
-        bitrate = f.get("tbr")
+    is_video_stream = str(video_codec).lower() != "none"
+    filesize_approx = _positive_int(f.get("filesize_approx"))
+    dur = _positive_float(duration)
+    if filesize is None and filesize_approx is None and dur is not None:
+        bitrate = _positive_float(f.get("tbr"))
         if bitrate is None:
-            parts = [f.get("vbr"), f.get("abr")]
-            bitrate = sum(x for x in parts if x is not None) if any(x is not None for x in parts) else None
-        try:
-            if bitrate is not None and float(bitrate) > 0:
-                filesize_approx = int(float(duration) * float(bitrate) * 1000 / 8)
-        except (TypeError, ValueError, OverflowError):
-            pass
+            vbr = _positive_float(f.get("vbr"))
+            abr = _positive_float(f.get("abr"))
+            if vbr is not None:
+                bitrate = vbr + (abr or 0.0)
+            elif not is_video_stream and not is_image and abr is not None:
+                bitrate = abr
+        if bitrate is not None:
+            try:
+                filesize_approx = int(dur * bitrate * 1000 / 8)
+            except (TypeError, ValueError, OverflowError):
+                pass
     return {
         "id": str(f.get("format_id") or ""),
         "url": str(f.get("url") or ""),
