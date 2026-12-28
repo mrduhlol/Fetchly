@@ -9,7 +9,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.os.Build
 import android.os.IBinder
 import android.service.quicksettings.TileService
 import androidx.core.app.NotificationCompat
@@ -50,18 +49,21 @@ class StandbyService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_TOUCH -> {
-                if (_isActive.value) resetIdleTimer()
+                handleStandbyTouch(_isActive.value, startId, ::resetIdleTimer) { stopSelfResult(it) }
                 return START_NOT_STICKY
             }
         }
 
-        ensureChannel(this)
-        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-        } else {
-            0
+        val promoted = tryStandbyStart {
+            ensureChannel(this)
+            ServiceCompat.startForeground(
+                this, NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            )
         }
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), fgsType)
+        if (!promoted) {
+            stopStandby()
+            return START_NOT_STICKY
+        }
 
         _isActive.value = true
         syncTile()
@@ -167,15 +169,14 @@ class StandbyService : Service() {
             manager.createNotificationChannel(channel)
         }
 
-        fun start(context: Context) {
+        fun start(context: Context): Boolean {
             val intent = Intent(context, StandbyService::class.java).setAction(ACTION_START)
-            ContextCompat.startForegroundService(context, intent)
+            return tryStandbyStart { ContextCompat.startForegroundService(context, intent) }
         }
 
         fun stop(context: Context) {
             if (!_isActive.value) return
-            val intent = Intent(context, StandbyService::class.java).setAction(ACTION_STOP)
-            context.startService(intent)
+            context.stopService(Intent(context, StandbyService::class.java))
         }
 
         /** Resets the idle auto-off timer when the user shares a link while standby is active. */
@@ -185,4 +186,18 @@ class StandbyService : Service() {
             runCatching { context.startService(intent) }
         }
     }
+}
+
+/** Also catches ForegroundServiceStartNotAllowedException via its API 29-safe base class. */
+internal inline fun tryStandbyStart(start: () -> Unit): Boolean = try {
+    start()
+    true
+} catch (_: IllegalStateException) {
+    false
+} catch (_: SecurityException) {
+    false
+}
+
+internal inline fun handleStandbyTouch(active: Boolean, startId: Int, reset: () -> Unit, stop: (Int) -> Unit) {
+    if (active) reset() else stop(startId)
 }

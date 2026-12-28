@@ -8,6 +8,10 @@ import com.fetchly.app.domain.model.QualityKind
 import com.fetchly.app.domain.model.QualityOption
 import com.fetchly.app.domain.model.StreamRef
 import com.fetchly.app.domain.resolve.OptionMatcher
+import com.fetchly.app.domain.util.Filenames
+import java.io.File
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -63,6 +67,46 @@ class HistoryMapperTest {
     )
 
     @Test
+    fun `deletion claims active rows or observes the already published uri`() = runTest {
+        val repository = HistoryRepository(MemoryHistory())
+        repository.upsert(entry.copy(status = DownloadStatus.RUNNING))
+        val claimed = repository.claimForDeletion(entry.id)
+        assertEquals(DownloadStatus.CANCELLED, claimed?.status)
+        assertEquals(false, repository.setCompleted(entry.id, "uri", "name", "path", 1L, 5L))
+        repository.upsert(entry.copy(status = DownloadStatus.RUNNING))
+        assertTrue(repository.setCompleted(entry.id, "uri", "name", "path", 1L, 5L))
+        assertEquals("uri", repository.claimForDeletion(entry.id)?.outputUri)
+    }
+
+    @Test
+    fun `clear removes scratch and checkpoints for finished rows only`() = runTest {
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        try {
+            val repository = HistoryRepository(MemoryHistory()).apply { attachScratchDirectory(dir) }
+            val kept = setOf(DownloadStatus.QUEUED, DownloadStatus.RUNNING, DownloadStatus.PAUSED)
+            fun files(id: String) = listOf("_file", "_file.resume.json", "_file.resume.json.tmp")
+                .map { File(dir, Filenames.tempPrefix(id) + it) }
+            for (status in DownloadStatus.entries) {
+                repository.upsert(entry.copy(id = status.name, status = status))
+                files(status.name).forEach { it.writeText("scratch") }
+            }
+            repository.clear()
+            for (status in DownloadStatus.entries) {
+                assertEquals(status in kept, repository.getById(status.name) != null)
+                files(status.name).forEach { assertEquals(status in kept, it.exists()) }
+            }
+            val early = HistoryRepository(MemoryHistory())
+            early.upsert(entry.copy(status = DownloadStatus.FAILED))
+            files(entry.id).forEach { it.writeText("scratch") }
+            early.clear()
+            early.attachScratchDirectory(dir)
+            files(entry.id).forEach { assertEquals(false, it.exists()) }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `entry to entity and back is lossless`() {
         assertEquals(entry, entry.toEntity().toDomain())
     }
@@ -116,4 +160,30 @@ class HistoryMapperTest {
 
         assertEquals("v1080", OptionMatcher.match(stored, listOf(freshOption))?.id)
     }
+}
+
+private class MemoryHistory : HistoryDao {
+    private val rows = mutableMapOf<String, DownloadEntity>()
+    override fun observeAll() = flowOf(rows.values.toList())
+    override suspend fun getById(id: String) = rows[id]
+    override suspend fun upsert(entity: DownloadEntity) { rows[entity.id] = entity }
+    override suspend fun delete(id: String) { rows.remove(id) }
+    override suspend fun clear() {
+        rows.values.removeAll { it.status in listOf("COMPLETED", "FAILED", "CANCELLED") }
+    }
+    override suspend fun cancelIfActive(id: String, updatedAt: Long): Int {
+        val active = rows[id]?.takeIf { it.status in listOf("QUEUED", "RUNNING") } ?: return 0
+        upsert(active.copy(status = "CANCELLED"))
+        return 1
+    }
+    override suspend fun setCompleted(id: String, uri: String, name: String, path: String, size: Long?, updatedAt: Long): Int {
+        val active = rows[id]?.takeIf { it.status in listOf("QUEUED", "RUNNING") } ?: return 0
+        upsert(active.copy(status = "COMPLETED", outputUri = uri))
+        return 1
+    }
+    override suspend fun claim(id: String, updatedAt: Long): Int = error("unused")
+    override suspend fun pauseIfActive(id: String, updatedAt: Long): Int = error("unused")
+    override suspend fun saveProgress(id: String, bytes: Long, total: Long) = error("unused")
+    override suspend fun setStatus(id: String, status: String, message: String?, raw: String?, updatedAt: Long) = error("unused")
+    override suspend fun finish(id: String, status: String, message: String?, raw: String?, updatedAt: Long): Int = error("unused")
 }

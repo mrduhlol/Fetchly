@@ -6,7 +6,6 @@ import java.io.IOException
 import java.io.RandomAccessFile
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
-import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
 import kotlinx.coroutines.Dispatchers
@@ -64,12 +63,11 @@ internal class DirectDownloader(
                 if (allowRanges && total > 0 && etag != null &&
                     response.header("Accept-Ranges").equals("bytes", ignoreCase = true) && identityEncoding(response)
                 ) {
-                    val count = if (total >= MIN_PARALLEL_BYTES) CONNECTIONS else 1
+                    val count = rangeCount(total)
                     val state = HttpDownloadState.open(dest, url, response.request.url.toString(), total, etag, count)
                     // Small new files use this response directly, avoiding a second request.
                     if (count == 1 && state.downloaded() == 0L) {
-                        val received = AtomicLong()
-                        copyRange(response, dest, state, 0, received, System.nanoTime(), 0, progress)
+                        copyRange(response, dest, state, 0, RangeProgress(0, total, progress))
                     } else pending = state
                 } else {
                     // No strong validator: retries must start from zero, never append.
@@ -101,9 +99,8 @@ internal class DirectDownloader(
 
     private suspend fun downloadRanges(state: HttpDownloadState, dest: File, progress: (DownloadProgress) -> Unit) {
         val initial = state.downloaded()
-        val received = AtomicLong(initial)
-        val started = System.nanoTime()
-        progress(snapshot(initial, state.total, started, initial))
+        val received = RangeProgress(initial, state.total, progress)
+        received.advance(0)
         coroutineScope {
             (0 until state.count).map { index ->
                 async(Dispatchers.IO) {
@@ -127,18 +124,18 @@ internal class DirectDownloader(
                             ) throw RangeRejected()
                             val size = response.body?.contentLength() ?: throw RangeRejected()
                             if (size >= 0 && size != end - start + 1) throw RangeRejected()
-                            copyRange(response, dest, state, index, received, started, initial, progress)
+                            copyRange(response, dest, state, index, received)
                         }
                     }
                 }
             }.awaitAll()
         }
-        progress(snapshot(state.total, state.total, started, initial))
+        received.advance(0)
     }
 
     private suspend fun copyRange(
         response: Response, dest: File, state: HttpDownloadState, index: Int,
-        received: AtomicLong, started: Long, initial: Long, progress: (DownloadProgress) -> Unit,
+        received: RangeProgress,
     ) {
         val body = response.body ?: throw IOException("The server replied without a file.")
         var written = state.offset(index)
@@ -155,7 +152,7 @@ internal class DirectDownloader(
                         if (count < 0) throw IOException("Incomplete HTTP range")
                         storageIo { output.write(buffer, 0, count) }
                         written += count
-                        progress(snapshot(received.addAndGet(count.toLong()), state.total, started, initial))
+                        received.advance(count)
                         if (written - lastCheckpoint >= CHECKPOINT_BYTES || System.nanoTime() - checkpointAt >= CHECKPOINT_NANOS) {
                             state.checkpoint(index, written, output)
                             lastCheckpoint = written
@@ -249,6 +246,8 @@ internal class DirectDownloader(
     private class DestinationLock(val mutex: Mutex = Mutex(), var users: Int = 0)
 
     companion object {
+        fun rangeCount(total: Long): Int = if (total >= MIN_PARALLEL_BYTES) CONNECTIONS else 1
+
         private val destinationLocks = mutableMapOf<String, DestinationLock>()
         private const val CONNECTIONS = 4
         private const val MIN_PARALLEL_BYTES = 8L * 1024 * 1024

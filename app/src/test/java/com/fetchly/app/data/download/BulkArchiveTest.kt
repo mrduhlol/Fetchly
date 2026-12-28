@@ -10,8 +10,8 @@ class BulkArchiveTest {
     @Test fun `archive preserves each media file and has a valid ZIP signature`() {
         val dir = kotlin.io.path.createTempDirectory().toFile()
         try {
-            val video = File(dir, "video.mp4").apply { writeBytes(ByteArray(10000) { (it % 251).toByte() }) }
-            val photo = File(dir, "photo.jpg").apply { writeBytes(ByteArray(120) { 42 }) }
+            val video = File(dir, "video.mp4").apply { writeBytes("0000ftypisom".toByteArray() + ByteArray(10000)) }
+            val photo = File(dir, "photo.jpg").apply { writeBytes(byteArrayOf(-1, -40, -1) + ByteArray(120)) }
             val output = File(dir, "post.zip")
             BulkArchive.write(listOf(video, photo), output)
             assertTrue(MediaSniffer.matches(output, "zip"))
@@ -19,6 +19,25 @@ class BulkArchiveTest {
                 assertEquals(listOf("media-01.mp4", "media-02.jpg"), zip.entries().toList().map { it.name })
                 assertArrayEquals(video.readBytes(), zip.getInputStream(zip.getEntry("media-01.mp4")).readBytes())
                 assertArrayEquals(photo.readBytes(), zip.getInputStream(zip.getEntry("media-02.jpg")).readBytes())
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun `empty archives and disguised or empty attachments leave no zip`() {
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        try {
+            val output = File(dir, "post.zip")
+            val valid = File(dir, "video.mp4").apply { writeText("0000ftypisom") }
+            val bad = File(dir, "photo.jpg")
+            assertThrows(IllegalArgumentException::class.java) { BulkArchive.write(emptyList(), output) }
+            assertFalse(output.exists())
+            for (payload in listOf("<html>Sign in</html>", "")) {
+                bad.writeText(payload)
+                val failure = assertThrows(BulkArchive.InvalidMember::class.java) {
+                    BulkArchive.write(listOf(valid, bad), output)
+                }
+                assertEquals(bad, failure.file)
+                assertFalse(output.exists())
             }
         } finally { dir.deleteRecursively() }
     }

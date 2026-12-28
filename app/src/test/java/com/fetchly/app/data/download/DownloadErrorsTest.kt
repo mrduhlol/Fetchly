@@ -54,11 +54,26 @@ class DownloadErrorsTest {
     }
 
     @Test
-    fun `anything else quotes the engine verbatim`() {
+    fun `non-sensitive diagnostics keep the engine explanation`() {
         assertEquals(
             "The download failed. The engine said: \"weird engine explosion\"",
             DownloadErrors.textFor("weird   engine\n\nexplosion"),
         )
+    }
+
+    @Test
+    fun `signed urls query fragments and credentials never reach the fallback`() {
+        listOf(
+            "HTTPS://cdn.invalid/video?X-Amz-Credential=hidden",
+            "//cdn.invalid/path/hidden", "?unknown=hidden&other=123", "access_token=hidden",
+            "AUTHORIZATION: Basic hidden", "Bearer\n hidden", "token: hidden",
+            "https%3A%2F%2Fcdn.invalid%2Fhidden", "x".repeat(155) + " Bearer hidden",
+        ).forEach { diagnostic ->
+            val result = DownloadErrors.textFor("unexpected $diagnostic")
+            assertFalse(result.contains("hidden"))
+            assertFalse(result.contains("cdn.invalid"))
+            assertFalse(result.contains("engine said"))
+        }
     }
 
     @Test

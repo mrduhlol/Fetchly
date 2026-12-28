@@ -26,7 +26,7 @@ object DownloadErrors {
 
             FailureRecovery.kind(original) in setOf(FailureKind.BOT_CHECK, FailureKind.SIGN_IN,
                 FailureKind.REGION, FailureKind.RATE_LIMIT, FailureKind.DRM, FailureKind.ENGINE,
-                FailureKind.REMOVED) -> ResolveErrors.messageFor(original)
+                FailureKind.REMOVED) -> safeMessage(ResolveErrors.messageFor(original))
 
             isExpiredLink(original) ->
                 "The download link expired and even a fresh one was refused. Try again later."
@@ -59,6 +59,7 @@ object DownloadErrors {
     }
 
     private fun fallback(raw: String): String {
+        if (SENSITIVE.containsMatchIn(raw)) return PRIVATE_FAILURE
         val cleaned = WHITESPACE.replace(raw, " ").trim().take(160)
         return if (cleaned.isEmpty()) {
             "The download failed before it started."
@@ -67,7 +68,16 @@ object DownloadErrors {
         }
     }
 
+    // Drop the entire diagnostic before truncation. A token may span quoted
+    // fields, folded headers, or a query with unfamiliar parameter names.
+    internal fun safeMessage(text: String, fallback: String = PRIVATE_FAILURE): String =
+        if (SENSITIVE.containsMatchIn(text)) fallback else text
+
     private fun hasAny(text: String, vararg parts: String): Boolean = parts.any { it in text }
 
     private val WHITESPACE = Regex("\\s+")
+    private const val PRIVATE_FAILURE = "The download failed. Try again later."
+    private val SENSITIVE = Regex(
+        """(?i)(?://|https?(?::|%3a)|www\.|=|%3[fd]|\b(?:authorization|bearer|token|access[_-]?token|api[_-]?key|sig(?:nature)?|secret|password|cookie)\b)"""
+    )
 }

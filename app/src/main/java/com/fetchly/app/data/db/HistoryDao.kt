@@ -2,8 +2,10 @@ package com.fetchly.app.data.db
 
 import androidx.room.Dao
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 
 @Dao
 interface HistoryDao {
@@ -66,6 +68,22 @@ interface HistoryDao {
 
     @Query("DELETE FROM downloads WHERE id = :id")
     suspend fun delete(id: String)
+
+    /** Either block setCompleted, or read the URI it already committed. */
+    @Transaction
+    suspend fun claimForDeletion(id: String, at: Long): DownloadEntity? {
+        cancelIfActive(id, at)
+        return getById(id)
+    }
+
+    @Transaction
+    suspend fun clearAndReturnIds(): List<String> {
+        val ids = observeAll().first().filterNot {
+            it.status == "QUEUED" || it.status == "RUNNING" || it.status == "PAUSED"
+        }.map { it.id }
+        clear()
+        return ids
+    }
 
     @Query("DELETE FROM downloads WHERE status NOT IN ('QUEUED', 'RUNNING', 'PAUSED')")
     suspend fun clear()

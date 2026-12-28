@@ -1,13 +1,19 @@
 package com.fetchly.app.data.db
 
+import com.fetchly.app.data.download.TempFiles
 import com.fetchly.app.domain.model.DownloadStatus
 import com.fetchly.app.domain.model.HistoryEntry
 import com.fetchly.app.domain.model.MediaType
 import com.fetchly.app.domain.model.Platform
 import com.fetchly.app.domain.model.QualityKind
 import com.fetchly.app.domain.model.StreamRef
+import com.fetchly.app.domain.util.Filenames
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -19,6 +25,18 @@ import org.json.JSONObject
  * can refresh the URLs after re-resolving.
  */
 class HistoryRepository(private val dao: HistoryDao) {
+
+    // The queue is lazy. A clear during startup must survive until it supplies the directory.
+    private val pendingCleanup = mutableSetOf<String>()
+    private var scratchDirectory: File? = null
+
+    internal fun attachScratchDirectory(dir: File) {
+        val pending = synchronized(pendingCleanup) {
+            scratchDirectory = dir
+            pendingCleanup.toList().also { pendingCleanup.clear() }
+        }
+        pending.forEach { TempFiles.deleteFor(dir, Filenames.tempPrefix(it)) }
+    }
 
     fun observeAll(): Flow<List<HistoryEntry>> =
         dao.observeAll().map { rows -> rows.map { it.toDomain() } }
@@ -50,7 +68,16 @@ class HistoryRepository(private val dao: HistoryDao) {
 
     suspend fun delete(id: String) = dao.delete(id)
 
-    suspend fun clear() = dao.clear()
+    internal suspend fun claimForDeletion(id: String): HistoryEntry? =
+        dao.claimForDeletion(id, System.currentTimeMillis())?.toDomain()
+
+    suspend fun clear(): Unit = withContext(NonCancellable + Dispatchers.IO) {
+        val ids = dao.clearAndReturnIds()
+        val dir = synchronized(pendingCleanup) {
+            scratchDirectory.also { if (it == null) pendingCleanup.addAll(ids) }
+        } ?: return@withContext
+        ids.forEach { TempFiles.deleteFor(dir, Filenames.tempPrefix(it)) }
+    }
 
     companion object {
         fun workNameOf(id: String) = "fetchly_$id"
@@ -142,10 +169,12 @@ internal object Signatures {
         return array.toString()
     }
 
-    /** Last-known URLs by format id — a cache that a retry may refresh. */
+    /** Keep unique IDs order-independent and repeated IDs in occurrence order. */
     fun encodeUrls(streams: List<StreamRef>): String {
         val urls = JSONObject()
-        streams.forEach { urls.put(it.formatId, it.url) }
+        streams.groupBy({ it.formatId }, { it.url }).forEach { (formatId, values) ->
+            urls.put(formatId, values.singleOrNull() ?: JSONArray(values))
+        }
         return urls.toString()
     }
 
@@ -153,14 +182,24 @@ internal object Signatures {
         val raw = signatureJson?.takeIf { it.isNotBlank() } ?: return emptyList()
         val urls = urlsJson?.takeIf { it.isNotBlank() }
             ?.let { runCatching { JSONObject(it) }.getOrNull() }
+        val occurrences = mutableMapOf<String, Int>()
         return runCatching {
             val array = JSONArray(raw)
             (0 until array.length()).mapNotNull { index ->
                 val entry = array.optJSONObject(index) ?: return@mapNotNull null
                 val formatId = entry.optString("formatId", "")
+                val url = when (val value = urls?.opt(formatId)) {
+                    is String -> value // Includes legacy maps, even for repeated IDs.
+                    is JSONArray -> {
+                        val occurrence = occurrences[formatId] ?: 0
+                        occurrences[formatId] = occurrence + 1
+                        value.opt(occurrence) as? String
+                    }
+                    else -> null
+                }
                 StreamRef(
                     formatId = formatId,
-                    url = (urls?.opt(formatId) as? String).orEmpty(),
+                    url = url.orEmpty(),
                     ext = entry.optString("ext", ""),
                     vcodec = entry.optString("vcodec", "none"),
                     acodec = entry.optString("acodec", "none"),

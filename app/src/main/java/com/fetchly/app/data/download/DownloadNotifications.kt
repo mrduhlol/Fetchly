@@ -8,10 +8,13 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import com.fetchly.app.MainActivity
 import com.fetchly.app.R
 import com.fetchly.app.data.engine.DownloadProgress
 import com.fetchly.app.domain.util.FormatSize
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Everything the user sees about a download: a progress notification while it
@@ -33,6 +36,19 @@ object DownloadNotifications {
 
     /** Completed/failed/retrying id, kept clear of WorkManager's cancel. */
     fun terminalIdFor(downloadId: String): Int = ("done:$downloadId").hashCode()
+
+    // A pause/delete racing a late worker notification must always win.
+    private val terminalLock = Mutex()
+
+    internal suspend fun postTerminalIfCurrent(isCurrent: suspend () -> Boolean, post: () -> Unit) {
+        terminalLock.withLock { if (isCurrent()) post() }
+    }
+
+    internal suspend fun clearTerminal(context: Context, id: String) {
+        terminalLock.withLock {
+            runCatching { NotificationManagerCompat.from(context).cancel(terminalIdFor(id)) }
+        }
+    }
 
     fun ensureChannel(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -82,7 +98,7 @@ object DownloadNotifications {
         uri: String?,
         mime: String?,
     ): Notification =
-        builder(context, title, text)
+        builder(context, title, DownloadErrors.safeMessage(text, "Saved to your media library."))
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setAutoCancel(true)
             .setContentIntent(openFile(context, uri, mime))
@@ -96,7 +112,7 @@ object DownloadNotifications {
         message: String,
         retryAction: Boolean = true,
     ): Notification =
-        builder(context, title, message)
+        builder(context, title, DownloadErrors.safeMessage(message))
             .setCategory(NotificationCompat.CATEGORY_ERROR)
             .setAutoCancel(true)
             .setContentIntent(openApp(context))
@@ -135,7 +151,7 @@ object DownloadNotifications {
         NotificationCompat.Builder(context, CHANNEL_ID)
             // One monochrome Apollo mark for progress, completion, and failure.
             .setSmallIcon(R.drawable.ic_stat_apollo)
-            .setContentTitle(title)
+            .setContentTitle(DownloadErrors.safeMessage(title, "Fetchly"))
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
 

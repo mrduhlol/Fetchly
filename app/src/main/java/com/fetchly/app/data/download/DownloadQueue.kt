@@ -33,6 +33,10 @@ class DownloadQueue(
 
     private val gate = DownloadQueueGate()
 
+    init {
+        history.attachScratchDirectory(TempFiles.dir(context))
+    }
+
     override suspend fun enqueue(media: MediaInfo, option: QualityOption): String = enqueueWithReceipt(media, option).id
 
     /** Reuse an active or readable saved copy; one lock covers check, insert and scheduling. */
@@ -82,6 +86,7 @@ class DownloadQueue(
     override suspend fun cancel(id: String): Boolean = gate.serial {
         val cancelled = history.cancelIfActive(id, System.currentTimeMillis())
         if (!cancelled) return@serial false
+        DownloadNotifications.clearTerminal(context, id)
         withContext(Dispatchers.IO) { workManager.cancelUniqueWork(HistoryRepository.workNameOf(id)).result.get() }
         pumpLocked()
         true
@@ -89,6 +94,7 @@ class DownloadQueue(
 
     override suspend fun pause(id: String): Boolean = gate.serial {
         if (!history.pauseIfActive(id, System.currentTimeMillis())) return@serial false
+        DownloadNotifications.clearTerminal(context, id)
         withContext(Dispatchers.IO) { workManager.cancelUniqueWork(HistoryRepository.workNameOf(id)).result.get() }
         pumpLocked()
         true
@@ -112,7 +118,7 @@ class DownloadQueue(
 
     /** Removes the row (and, when asked, its published file). */
     override suspend fun delete(id: String, deleteFile: Boolean): Boolean = gate.serial {
-        val entry = history.getById(id) ?: return@serial false
+        val entry = history.claimForDeletion(id) ?: return@serial false
         withContext(Dispatchers.IO) { workManager.cancelUniqueWork(HistoryRepository.workNameOf(id)).result.get() }
         if (deleteFile) {
             // MediaStore deletion is a ContentResolver call: never on Main.
@@ -121,6 +127,7 @@ class DownloadQueue(
             }
         }
         history.delete(id)
+        DownloadNotifications.clearTerminal(context, id)
         withContext(Dispatchers.IO) {
             TempFiles.deleteFor(TempFiles.dir(context), Filenames.tempPrefix(id))
         }

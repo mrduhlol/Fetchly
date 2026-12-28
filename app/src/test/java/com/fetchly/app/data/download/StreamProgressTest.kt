@@ -5,6 +5,17 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class StreamProgressTest {
+    @Test fun `parallel range callbacks stay ordered and a new transfer can restart`() {
+        val updates = java.util.concurrent.ConcurrentLinkedQueue<Long>()
+        val progress = StreamProgress(listOf(1000L)) { updates.add(it.downloadedBytes) }
+        val ranges = RangeProgress(100, 1000) { progress.update(0, it) }
+        List(4) {
+            kotlin.concurrent.thread { repeat(200) { ranges.advance(1) } }
+        }.forEach { it.join() }
+        RangeProgress(0, 1000) { progress.update(0, it) }.advance(1)
+        assertEquals((101L..900L).toList() + 1L, updates.toList())
+    }
+
     @Test fun combinesStreamsAndRemovesFinishedStreamSpeed() {
         var latest = DownloadProgress(0, 0, 0.0)
         val progress = StreamProgress(listOf(100L, 20L)) { latest = it }

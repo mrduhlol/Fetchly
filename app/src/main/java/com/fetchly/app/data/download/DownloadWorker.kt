@@ -32,16 +32,16 @@ import com.fetchly.app.domain.util.MediaSniffer
 import com.fetchly.app.domain.util.MimeTypes
 import java.io.File
 import java.io.IOException
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -49,8 +49,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import org.json.JSONObject
 
 /**
  * Runs one download, from the stored history row to a file in the user's
@@ -115,16 +117,11 @@ class DownloadWorker(
 
         // A previous attempt's "retrying…" notice is stale the moment the new
         // run announces itself with a progress notification.
-        runCatching {
-            NotificationManagerCompat.from(applicationContext)
-                .cancel(DownloadNotifications.terminalIdFor(id))
-        }
+        DownloadNotifications.clearTerminal(applicationContext, id)
 
         val scratch = TempFiles.dir(applicationContext)
         scratch.mkdirs()
         val prefix = Filenames.tempPrefix(id)
-        // Keep validated direct-file checkpoints for automatic and manual retries.
-        var retainPartial = entry.signature.any { it.formatId == DIRECT_FORMAT_ID }
 
         try {
             setForeground(foregroundInfo(entry))
@@ -142,8 +139,7 @@ class DownloadWorker(
 
             return when (outcome) {
                 is PipelineOutcome.Completed -> {
-                    retainPartial = false
-                    notifyCompleted(entry, outcome)
+                    postTerminal(entry.id, DownloadStatus.COMPLETED) { notifyCompleted(entry, outcome) }
                     Result.success()
                 }
 
@@ -158,7 +154,7 @@ class DownloadWorker(
             withContext(NonCancellable + Dispatchers.IO) {
                 // A deletion racing cancellation must not leave newly written files.
                 val stored = history.getById(id)
-                if (!DownloadPlan.retainPartial(stored?.status, retainPartial)) cleanupTemps(scratch, prefix)
+                cleanupDownloadFiles(scratch, prefix, stored?.status, entry.signature.any { it.formatId == DIRECT_FORMAT_ID })
             }
         }
     }
@@ -208,7 +204,7 @@ class DownloadWorker(
         )
         setStage(if (willMerge) "Merging…" else "Checking file…")
         val artifact = when (
-            val assembled = if (option.container == "zip") assembleZip(option, files, scratch, Filenames.tempPrefix(entry.id))
+            val assembled = if (option.container == "zip") assembleZip(files, scratch, Filenames.tempPrefix(entry.id))
                 else assemble(option, files, scratch, Filenames.tempPrefix(entry.id))
         ) {
             is AssembleOutcome.Ok -> assembled.file
@@ -219,10 +215,10 @@ class DownloadWorker(
         }
 
         setStage("Checking file…")
-        verify(artifact, option, entry)?.let { problem ->
+        verifyDownload(artifact, files, option, entry.sizeBytes)?.let { problem ->
             // Verification failure must not leave a completed checkpoint that
             // would serve the same rejected local bytes on the next Retry.
-            withContext(Dispatchers.IO) { HttpDownloadState.clear(artifact) }
+            withContext(NonCancellable + Dispatchers.IO) { discardRejectedFile(artifact) }
             return PipelineOutcome.Failed(problem.message, problem.raw, network = false)
         }
 
@@ -264,7 +260,7 @@ class DownloadWorker(
         }
     }
 
-    private suspend fun assembleZip(option: QualityOption, files: List<File>, scratch: File, prefix: String): AssembleOutcome =
+    private suspend fun assembleZip(files: List<File>, scratch: File, prefix: String): AssembleOutcome =
         withContext(Dispatchers.IO) {
             val output = File(scratch, "${prefix}_bulk.zip")
             try {
@@ -273,6 +269,9 @@ class DownloadWorker(
             } catch (cancelled: CancellationException) {
                 output.delete()
                 throw cancelled
+            } catch (invalid: BulkArchive.InvalidMember) {
+                discardRejectedFile(invalid.file)
+                AssembleOutcome.Failed("An attachment wasn't valid media.", invalid.message)
             } catch (exc: Exception) {
                 output.delete()
                 AssembleOutcome.Failed("The media was downloaded but couldn't be assembled (ZIP creation failed).", exc.message)
@@ -487,7 +486,7 @@ class DownloadWorker(
             // Cancellation can land while the session is starting (its value
             // is discarded by withContext) or while we await it — either way,
             // cancel exactly this session if one exists.
-            started?.let { runCatching { FFmpegKit.cancel(it.sessionId) } }
+            started?.let { session -> cancelAndAwaitMerge(finished) { FFmpegKit.cancel(session.sessionId) } }
             throw exc
         }
     }
@@ -496,44 +495,6 @@ class DownloadWorker(
         val ext = file.extension.lowercase()
         return ext == container.lowercase() ||
             (container.equals("mp4", ignoreCase = true) && ext in setOf("m4v", "mov"))
-    }
-
-    // ------------------------------------------------------------ verify
-
-    private data class VerifyProblem(val message: String, val raw: String?)
-
-    /**
-     * The last line of defense against a lie: what arrived must exist, be
-     * non-empty, carry the magic bytes of the container the user picked, and
-     * (when a size was reported) be at least 95% of it.
-     */
-    private fun verify(file: File, option: QualityOption, entry: HistoryEntry): VerifyProblem? {
-        if (!file.isFile) {
-            return VerifyProblem("The download finished but the file is missing.", file.absolutePath)
-        }
-        if (file.length() <= 0L) {
-            return VerifyProblem("The download finished but the file is empty.", file.absolutePath)
-        }
-        if (!MediaSniffer.matches(file, option.container)) {
-            return VerifyProblem(
-                "What arrived wasn't ${option.container.uppercase()} media — " +
-                    "the link probably served a web page.",
-                "magic bytes do not match container ${option.container}",
-            )
-        }
-        // An estimate is useful in the picker but cannot prove truncation.
-        val expected = (option.sizeBytes ?: entry.sizeBytes).takeIf {
-            option.streams.isNotEmpty() && option.streams.all { !it.sizeIsEstimate }
-        }
-        if (expected != null && expected > 0L && file.length().toDouble() / expected < SHORT_FILE_PERCENT / 100.0) {
-            return VerifyProblem(
-                "The download stopped early (" +
-                    "${FormatSize.format(file.length()).orEmpty()} of " +
-                    "${FormatSize.format(expected).orEmpty()}).",
-                "short file: ${file.length()} bytes is below $SHORT_FILE_PERCENT% of $expected",
-            )
-        }
-        return null
     }
 
     // ------------------------------------------------------------ outcomes
@@ -570,7 +531,7 @@ class DownloadWorker(
         if (!written) return Result.success()
 
         if (canRetry) {
-            runCatching {
+            postTerminal(entry.id, DownloadStatus.QUEUED) {
                 // No retry action here: the retry is already scheduled, and a
                 // tap while the row is QUEUED would have nothing to do.
                 notifyIfAllowed(
@@ -584,7 +545,7 @@ class DownloadWorker(
             }
             return Result.retry()
         }
-        runCatching {
+        postTerminal(entry.id, DownloadStatus.FAILED) {
             notifyIfAllowed(
                 DownloadNotifications.terminalIdFor(entry.id),
                 DownloadNotifications.failed(
@@ -593,6 +554,12 @@ class DownloadWorker(
             )
         }
         return Result.failure()
+    }
+
+    private suspend fun postTerminal(id: String, status: DownloadStatus, post: () -> Unit) {
+        DownloadNotifications.postTerminalIfCurrent({ graph.history.getById(id)?.status == status }) {
+            runCatching { post() }
+        }
     }
 
     /** Cancelled by the engine hook — only a still-active row is flipped. */
@@ -624,20 +591,23 @@ class DownloadWorker(
         entry: HistoryEntry,
         body: suspend () -> PipelineOutcome,
     ): PipelineOutcome = coroutineScope {
+        val saved = SavedProgress(entry.progressBytes, entry.progressTotal) { bytes, total ->
+            graph.history.saveProgress(entry.id, bytes, total)
+        }
         val pump = launch {
             while (isActive) {
-                pushProgress(entry)
+                pushProgress(entry, saved)
                 delay(PROGRESS_PUMP_MS)
             }
         }
         try {
             body()
         } finally {
-            pump.cancel()
             withContext(NonCancellable) {
+                pump.cancelAndJoin()
                 val progress = latest.get()
                 if (DownloadStages.isTransfer(stage.get()) && progress.downloadedBytes > 0) {
-                    graph.history.saveProgress(entry.id, progress.downloadedBytes, progress.totalBytes)
+                    saved.update(progress)
                 }
             }
             stage.set(null)
@@ -649,11 +619,11 @@ class DownloadWorker(
         if (!DownloadStages.isTransfer(label)) latest.set(DownloadProgress(0, 0, 0.0))
     }
 
-    private suspend fun pushProgress(entry: HistoryEntry) {
+    private suspend fun pushProgress(entry: HistoryEntry, saved: SavedProgress) {
         val stageText = stage.get() ?: return
         val progress = DownloadStages.progressFor(stageText, latest.get())
         if (DownloadStages.isTransfer(stageText) && progress.downloadedBytes > 0) {
-            graph.history.saveProgress(entry.id, progress.downloadedBytes, progress.totalBytes)
+            saved.update(progress)
         }
         setProgress(
             workDataOf(
@@ -744,10 +714,6 @@ class DownloadWorker(
         return Refresh.Fresh(fresh)
     }
 
-    private fun cleanupTemps(scratch: File, prefix: String) {
-        TempFiles.deleteFor(scratch, prefix)
-    }
-
     /**
      * Called only on real cancellation — never on a normal finish. The ffmpeg
      * session is cancelled where it is awaited (assemble), because only that
@@ -770,6 +736,112 @@ class DownloadWorker(
         /** Two retries after the first attempt, then the failure is final. */
         private const val MAX_NETWORK_ATTEMPTS = 2
         private const val FFMPEG_TAIL_CHARS = 400
-        private const val SHORT_FILE_PERCENT = 95L
+    }
+}
+
+/** Keep the per-download run gate until native writes have stopped, even on cancellation. */
+internal suspend fun cancelAndAwaitMerge(finished: Deferred<Unit>, cancel: () -> Unit) {
+    withContext(NonCancellable) {
+        runCatching { cancel() }
+        withTimeoutOrNull(5_000L) { finished.await() }
+    }
+}
+
+internal fun discardRejectedFile(file: File) {
+    file.delete()
+    HttpDownloadState.clear(file)
+}
+
+/** Keep engine parts for pause/resume, and only usable HTTP checkpoint pairs for direct retries. */
+internal fun cleanupDownloadFiles(dir: File, prefix: String, status: DownloadStatus?, direct: Boolean) {
+    if (status == null || status == DownloadStatus.COMPLETED) {
+        TempFiles.deleteFor(dir, prefix)
+        return
+    }
+    if (DownloadPlan.retainPartial(status, false)) return
+    if (!direct) {
+        TempFiles.deleteFor(dir, prefix)
+        return
+    }
+    val files = dir.listFiles { file -> file.name.startsWith(prefix + "_") } ?: return
+    val keep = mutableSetOf<File>()
+    for (file in files) {
+        val state = HttpDownloadState.sidecar(file)
+        if (!file.isFile || state.length() !in 1..16_384) continue
+        // HTTP identity is revalidated by HttpDownloadState.open on the next request.
+        val usable = runCatching {
+            val json = JSONObject(state.readText())
+            val offsets = json.getJSONArray("offsets")
+            val total = file.length()
+            val count = offsets.length()
+            val etag = json.getString("etag")
+            json.getInt("version") == 1 && total > 0 && total == json.getLong("total") &&
+                json.getString("source").isNotBlank() && json.getString("resolved").isNotBlank() &&
+                etag.startsWith('"') && etag.endsWith('"') && count == DirectDownloader.rangeCount(total) &&
+                (0 until count).all { i ->
+                    offsets.getLong(i) in 0..(total * (i + 1) / count - total * i / count)
+                } && (0 until count).any { offsets.getLong(it) > 0 }
+        }.getOrDefault(false)
+        if (usable) {
+            keep += file
+            keep += state
+        }
+    }
+    files.filterNot { it in keep }.forEach { runCatching { it.deleteRecursively() } }
+}
+
+private const val SHORT_FILE_PERCENT = 95L
+
+// ------------------------------------------------------------ verify
+
+internal data class VerifyProblem(val message: String, val raw: String?)
+
+/**
+ * The last line of defense against a lie: what arrived must exist, be
+ * non-empty, carry the magic bytes of the container the user picked, and
+ * for a byte-for-byte download with an exact size, be at least 95% of it.
+ */
+internal fun verifyDownload(
+    file: File, inputs: List<File>, option: QualityOption, originalSize: Long?,
+): VerifyProblem? {
+    if (!file.isFile) {
+        return VerifyProblem("The download finished but the file is missing.", file.absolutePath)
+    }
+    if (file.length() <= 0L) {
+        return VerifyProblem("The download finished but the file is empty.", file.absolutePath)
+    }
+    if (!MediaSniffer.matches(file, option.container)) {
+        return VerifyProblem(
+            "What arrived wasn't ${option.container.uppercase()} media — " +
+                "the link probably served a web page.",
+            "magic bytes do not match container ${option.container}",
+        )
+    }
+    // FFmpeg and ZIP outputs have a new container or encoding and a different size.
+    val expected = (option.sizeBytes ?: originalSize).takeIf {
+        file == inputs.singleOrNull() && option.streams.singleOrNull()?.sizeIsEstimate == false
+    }
+    if (expected != null && expected > 0L && file.length().toDouble() / expected < SHORT_FILE_PERCENT / 100.0) {
+        return VerifyProblem(
+            "The download stopped early (" +
+                "${FormatSize.format(file.length()).orEmpty()} of " +
+                "${FormatSize.format(expected).orEmpty()}).",
+            "short file: ${file.length()} bytes is below $SHORT_FILE_PERCENT% of $expected",
+        )
+    }
+    return null
+}
+
+/** Used serially by the pump and, once it has joined, by its final flush. */
+internal class SavedProgress(
+    private var bytes: Long,
+    private var total: Long,
+    private val save: suspend (Long, Long) -> Unit,
+) {
+    suspend fun update(progress: DownloadProgress) {
+        if (progress.downloadedBytes == bytes && progress.totalBytes == total) return
+        save(progress.downloadedBytes, progress.totalBytes)
+        bytes = progress.downloadedBytes
+        total = progress.totalBytes
     }
 }

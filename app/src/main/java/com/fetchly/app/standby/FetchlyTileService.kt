@@ -4,27 +4,40 @@ import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import com.fetchly.app.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /**
  * Quick Settings tile (like Shazam's) that toggles Fetchly's warm standby mode
  * so Share -> Fetchly responds immediately without a cold start.
  */
 class FetchlyTileService : TileService() {
+    private var listening: Job? = null
 
     override fun onStartListening() {
         super.onStartListening()
-        render(active = StandbyService.isActive.value)
+        listening?.cancel()
+        listening = CoroutineScope(Dispatchers.Main.immediate).launch {
+            StandbyService.isActive.collect { render(it) }
+        }
+    }
+
+    override fun onStopListening() {
+        listening?.cancel()
+        listening = null
+        super.onStopListening()
     }
 
     override fun onClick() {
         super.onClick()
-        val nextActive = !StandbyService.isActive.value
-        if (nextActive) {
-            StandbyService.start(this)
-        } else {
+        // A successful request can still be denied during foreground promotion.
+        if (StandbyService.isActive.value) {
             StandbyService.stop(this)
+        } else if (!StandbyService.start(this)) {
+            render(active = false)
         }
-        render(active = nextActive)
     }
 
     private fun render(active: Boolean) {

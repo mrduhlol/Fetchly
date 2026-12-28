@@ -2,6 +2,22 @@ package com.fetchly.app.data.download
 
 import com.fetchly.app.data.engine.DownloadProgress
 
+/** Each new transfer owns its counter. Publish under the same lock as the increment. */
+internal class RangeProgress(
+    private val initial: Long,
+    private val total: Long,
+    private val publish: (DownloadProgress) -> Unit,
+) {
+    private val started = System.nanoTime()
+    private var received = initial
+
+    @Synchronized fun advance(count: Int) {
+        received += count
+        val speed = (received - initial) * 1_000_000_000.0 / (System.nanoTime() - started).coerceAtLeast(1)
+        publish(DownloadProgress(received, total, speed))
+    }
+}
+
 /** Python can call back from several fragment/stream threads simultaneously. */
 internal class StreamProgress(sizes: List<Long>, private val publish: (DownloadProgress) -> Unit) {
     private val streams = sizes.map { DownloadProgress(0, it, 0.0) }.toMutableList()

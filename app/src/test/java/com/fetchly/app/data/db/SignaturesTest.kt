@@ -46,6 +46,21 @@ class SignaturesTest {
     }
 
     @Test
+    fun `interleaved direct files keep their own urls in occurrence order`() {
+        val direct = streams.map { it.copy(formatId = "direct") }
+        val mixed = listOf(direct.first(), streams.first(), direct.last())
+        val urls = Signatures.encodeUrls(direct + streams.first())
+        assertEquals(mixed, Signatures.decode(Signatures.encodeSignature(mixed), urls))
+    }
+
+    @Test
+    fun `legacy maps still supply repeated ids and short arrays never reuse urls`() {
+        val signature = Signatures.encodeSignature(streams.map { it.copy(formatId = "direct") })
+        assertEquals(listOf("old", "old"), Signatures.decode(signature, """{"direct":"old"}""").map { it.url })
+        assertEquals(listOf("one", ""), Signatures.decode(signature, """{"direct":["one"]}""").map { it.url })
+    }
+
+    @Test
     fun `missing urls decode as empty strings`() {
         val decoded = Signatures.decode(Signatures.encodeSignature(streams), "{}")
         assertEquals(streams.map { it.copy(url = "") }, decoded)
