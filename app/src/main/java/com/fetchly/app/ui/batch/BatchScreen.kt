@@ -4,6 +4,7 @@ import com.fetchly.app.ui.components.PlaqueTonalButton
 
 import com.fetchly.app.ui.components.PlaqueButton
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -21,9 +22,10 @@ import com.fetchly.app.ui.components.ScreenTopBar
 @Composable
 fun BatchScreen(viewModel: BatchViewModel, onBack: () -> Unit, onDownloads: () -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    BackHandler(enabled = state.adding) {}
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     Column(Modifier.widthIn(max = 640.dp).fillMaxSize().imePadding()) {
-        ScreenTopBar("Multiple downloads", onBack = onBack)
+        ScreenTopBar("Multiple downloads", onBack = { if (!state.adding) onBack() })
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -94,7 +96,7 @@ fun BatchScreen(viewModel: BatchViewModel, onBack: () -> Unit, onDownloads: () -
                     else -> "Download $count files"
                 })
             }
-            TextButton(onDownloads, modifier = Modifier.fillMaxWidth()) { Text("View downloads") }
+            TextButton(onDownloads, enabled = !state.adding, modifier = Modifier.fillMaxWidth()) { Text("View downloads") }
         }
     }
     }

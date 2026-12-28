@@ -30,14 +30,47 @@ class BatchViewModel(private val resolver: ResolveUrlUseCase, session: ResolveSe
     val state = mutable.asStateFlow()
     private var job: Job? = null
     private var generation = 0
+    private var checkingUrl: String? = null
     init { session.consumeBatchInput() }
     fun input(value: String) { if (!state.value.checking && !state.value.adding) mutable.update { it.copy(input = value.take(BatchLinks.MAX_INPUT + 1)) } }
     private fun row(url: String, change: (BatchRow) -> BatchRow) { mutable.update { it.copy(rows = it.rows.map { r -> if (r.url == url) change(r) else r }) } }
     fun select(url: String, value: Boolean) { if (!state.value.adding) row(url) { it.copy(selected = value) } }
     fun name(url: String, value: String) { if (!state.value.adding) row(url) { it.copy(name = value.take(240)) } }
-    fun option(url: String, id: String) { if (!state.value.adding) row(url) { r -> r.copy(option = r.media?.options?.firstOrNull { it.id == id && !it.silentVideo }) } }
-    fun quality(value: BatchQuality) { if (!state.value.adding) mutable.update { s -> s.copy(quality = value, rows = s.rows.map { r -> if (r.added) r else r.copy(option = r.media?.let(value::choose)) }) } }
-    fun cancel() { generation++; job?.cancel(); mutable.update { it.copy(checking = false) } }
+    fun option(url: String, id: String) {
+        if (state.value.adding) return
+        row(url) { r ->
+            if (r.added) return@row r
+            val chosen = r.media?.options?.firstOrNull { it.id == id && !it.silentVideo }
+            r.copy(option = chosen, message = if (chosen != null) "Ready" else r.message)
+        }
+    }
+    fun quality(value: BatchQuality) {
+        if (!state.value.adding) mutable.update { s ->
+            s.copy(quality = value, rows = s.rows.map { r ->
+                if (r.added || r.media == null) r
+                else {
+                    val chosen = value.choose(r.media)
+                    r.copy(option = chosen, message = if (chosen == null) "No matching media available" else "Ready")
+                }
+            })
+        }
+    }
+    fun cancel() {
+        val interrupted = checkingUrl
+        checkingUrl = null
+        generation++
+        job?.cancel()
+        mutable.update { s ->
+            s.copy(
+                checking = false,
+                rows = s.rows.map { r ->
+                    if (r.media == null && (r.url == interrupted || r.message == "Checking link…")) {
+                        r.copy(message = "Check cancelled")
+                    } else r
+                },
+            )
+        }
+    }
     fun check() {
         if (state.value.checking || state.value.adding) return
         val parsed = BatchLinks.parse(state.value.input)
@@ -52,19 +85,29 @@ class BatchViewModel(private val resolver: ResolveUrlUseCase, session: ResolveSe
             try {
                 for (url in parsed.urls) {
                     if (state.value.rows.first { it.url == url }.media != null) continue
+                    checkingUrl = url
                     row(url) { it.copy(message = "Checking link…") }
                     val result = try { resolver(url) { stage -> if (token == generation) row(url) { it.copy(message = stage) } } }
                     catch (e: CancellationException) { throw e }
                     catch (e: Exception) { ResolveOutcome.Failed("Couldn't check this link. Try again.", null) }
                     if (token != generation) return@launch
+                    if (checkingUrl == url) checkingUrl = null
                     row(url) { r -> when (result) {
-                        is ResolveOutcome.Success -> r.copy(media = result.info, name = result.info.title,
-                            option = state.value.quality.choose(result.info),
-                            message = if (state.value.quality.choose(result.info) == null) "No matching media available" else "Ready")
+                        is ResolveOutcome.Success -> {
+                            val chosen = state.value.quality.choose(result.info)
+                            r.copy(media = result.info, name = result.info.title,
+                                option = chosen,
+                                message = if (chosen == null) "No matching media available" else "Ready")
+                        }
                         is ResolveOutcome.Failed -> r.copy(message = result.message)
                     } }
                 }
-            } finally { if (token == generation) mutable.update { it.copy(checking = false) } }
+            } finally {
+                if (token == generation) {
+                    checkingUrl = null
+                    mutable.update { it.copy(checking = false) }
+                }
+            }
         }
     }
     fun download() {

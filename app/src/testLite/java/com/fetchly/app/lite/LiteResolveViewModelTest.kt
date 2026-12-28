@@ -20,10 +20,18 @@ class LiteResolveViewModelTest {
     private class Commands : DownloadCommands {
         val added = mutableListOf<String>()
         var failAt: Int? = null
+        var dispositions: MutableList<EnqueueDisposition> = mutableListOf()
+        var gate: CompletableDeferred<Unit>? = null
         override suspend fun enqueue(media: MediaInfo, option: QualityOption): String {
+            gate?.await()
             if (added.size == failAt) throw java.io.IOException()
             added += media.title
             return "id-${added.size}"
+        }
+        override suspend fun enqueueWithReceipt(media: MediaInfo, option: QualityOption): EnqueueReceipt {
+            val id = enqueue(media, option)
+            val disposition = if (dispositions.isNotEmpty()) dispositions.removeAt(0) else EnqueueDisposition.QUEUED
+            return EnqueueReceipt(id, disposition)
         }
         override suspend fun cancel(id: String) = true
         override suspend fun retry(id: String) = true
@@ -132,6 +140,67 @@ class LiteResolveViewModelTest {
         advanceUntilIdle()
         assertTrue(vm.state.value.canDownload)
     }
+
+    @Test fun `initializeShare with new share text replaces previous share`() = runTest(main.dispatcher) {
+        val first = "https://example.com/first"
+        val second = "https://example.com/second"
+        val vm = LiteResolveViewModel(ResolveUrlUseCase(object : MediaRepository {
+            override suspend fun analyze(url: String, onStage: (String) -> Unit) =
+                ResolveOutcome.Success(media.copy(sourceUrl = url, title = url))
+        }), Commands(), flowOf(DefaultQuality.ASK))
+        vm.initializeShare(first)
+        advanceUntilIdle()
+        assertEquals(first, vm.state.value.items.single().title)
+        vm.select(media.options.single().id)
+        assertTrue(vm.state.value.canDownload)
+
+        vm.initializeShare(second)
+        advanceUntilIdle()
+        assertEquals(second, vm.state.value.items.single().title)
+        assertFalse(vm.state.value.canDownload)
+    }
+
+    @Test fun `resolve returns false while adding so incoming links can be deferred`() = runTest(main.dispatcher) {
+        val commands = Commands().apply { gate = CompletableDeferred() }
+        val vm = vm(commands = commands)
+        vm.resolve(media.sourceUrl)
+        advanceUntilIdle()
+        vm.download()
+        runCurrent()
+        assertTrue(vm.state.value.adding)
+        assertFalse(vm.resolve("https://example.com/incoming"))
+
+        commands.gate!!.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(vm.state.value.adding)
+        assertTrue(vm.resolve("https://example.com/incoming"))
+    }
+
+    @Test fun `saved receipts report honestly and direct to Library while mixed receipts summarize both`() =
+        runTest(main.dispatcher) {
+            val savedCommands = Commands().apply { dispositions = mutableListOf(EnqueueDisposition.SAVED) }
+            val savedVm = vm(commands = savedCommands)
+            savedVm.resolve(media.sourceUrl)
+            advanceUntilIdle()
+            savedVm.download()
+            advanceUntilIdle()
+            assertTrue(savedVm.state.value.complete)
+            assertTrue(savedVm.state.value.openLibrary)
+            assertEquals("Already saved in Library.", savedVm.state.value.notice)
+
+            val mixedCommands = Commands().apply {
+                dispositions = mutableListOf(EnqueueDisposition.QUEUED, EnqueueDisposition.SAVED)
+            }
+            val pair = media.copy(items = listOf(media.copy(title = "One"), media.copy(title = "Two")))
+            val mixedVm = vm(info = pair, commands = mixedCommands)
+            mixedVm.resolve(media.sourceUrl)
+            advanceUntilIdle()
+            mixedVm.download()
+            advanceUntilIdle()
+            assertTrue(mixedVm.state.value.complete)
+            assertFalse(mixedVm.state.value.openLibrary)
+            assertEquals("1 added to downloads · 1 already saved in Library.", mixedVm.state.value.notice)
+        }
 
     @Test fun `private URLs and multiple links do not reach extraction`() = runTest(main.dispatcher) {
         var calls = 0

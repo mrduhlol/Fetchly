@@ -31,6 +31,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,10 +40,13 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -67,11 +72,27 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val historyMessage by viewModel.historyMessage.collectAsStateWithLifecycle()
+    val settingsError by viewModel.settingsError.collectAsStateWithLifecycle()
     val engine by viewModel.engineState.collectAsStateWithLifecycle()
     val theme by viewModel.theme.collectAsStateWithLifecycle()
     val quality by viewModel.defaultQuality.collectAsStateWithLifecycle()
     val uiScale by viewModel.uiScale.collectAsStateWithLifecycle()
     var confirmClear by remember { mutableStateOf(false) }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    fun showFeedback(message: String) {
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            snackbar.showSnackbar(message)
+        }
+    }
+    LaunchedEffect(settingsError) {
+        settingsError?.let {
+            snackbar.currentSnackbarData?.dismiss()
+            snackbar.showSnackbar(it)
+            viewModel.clearSettingsError()
+        }
+    }
     var notificationsEnabled by remember {
         mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled())
     }
@@ -98,6 +119,7 @@ fun SettingsScreen(
                                 context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                                     Uri.parse("package:${context.packageName}")))
                             }
+                            .onFailure { showFeedback("Couldn't open notification settings. Open Fetchly in Android Settings.") }
                     },
                 )
 
@@ -131,6 +153,7 @@ fun SettingsScreen(
                     onClick = {
                         runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                             Uri.parse("package:${context.packageName}"))) }
+                            .onFailure { showFeedback("Couldn't open Android app settings.") }
                     },
                 )
 
@@ -144,6 +167,7 @@ fun SettingsScreen(
                     TextButton(onClick = {
                         runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                             Uri.parse("package:${context.packageName}"))) }
+                            .onFailure { showFeedback("Couldn't open Android app settings.") }
                     }, modifier = Modifier.padding(horizontal = 16.dp)) { Text("Open Android app settings") }
                 }
                 if (engine.available) {
@@ -158,7 +182,11 @@ fun SettingsScreen(
                 ActionRow(
                     title = "Fetchly releases",
                     subtitle = "See the latest app version and release notes.",
-                    onClick = { ExternalLinks.open(context, ExternalLinks.APP_RELEASES) },
+                    onClick = {
+                        if (!ExternalLinks.open(context, ExternalLinks.APP_RELEASES)) {
+                            showFeedback("No browser could open the releases page.")
+                        }
+                    },
                 )
 
                 SectionHeader("History")
@@ -179,6 +207,7 @@ fun SettingsScreen(
             }
 
         }
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp))
     }
 
     if (confirmClear) {
@@ -208,6 +237,15 @@ fun SettingsScreen(
 @Composable
 fun AppearanceScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
     val theme by viewModel.theme.collectAsStateWithLifecycle()
+    val settingsError by viewModel.settingsError.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(settingsError) {
+        settingsError?.let {
+            snackbar.currentSnackbarData?.dismiss()
+            snackbar.showSnackbar(it)
+            viewModel.clearSettingsError()
+        }
+    }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         TheatreBackdrop(Modifier.matchParentSize())
         Column(Modifier.widthIn(max = 640.dp).fillMaxSize()) {
@@ -229,6 +267,7 @@ fun AppearanceScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                 Spacer(Modifier.height(20.dp))
             }
         }
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp))
     }
 }
 

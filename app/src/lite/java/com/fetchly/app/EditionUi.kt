@@ -44,6 +44,7 @@ import com.fetchly.app.ui.settings.SettingsViewModel
 import com.fetchly.app.ui.theme.UiScale
 import com.fetchly.app.ui.welcome.WelcomeViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Edition boundary: full and Lite share download services, but have separate screens. */
 object EditionUi {
@@ -111,9 +112,25 @@ object EditionUi {
         val vm: LiteResolveViewModel = viewModel { LiteResolveViewModel(graph.resolver, graph.queue, graph.settings.defaultQuality) }
         val state by vm.state.collectAsStateWithLifecycle()
         val downloadsVm: DownloadsViewModel = viewModel { DownloadsViewModel(graph.history, graph.queue, graph.downloadWorks) }
-        val incoming by graph.incoming.text.collectAsStateWithLifecycle()
-        LaunchedEffect(incoming) { incoming?.let { settingsOpen = false; route = "home"; vm.resolve(it); graph.incoming.consume() } }
-        LaunchedEffect(state.complete) { if (state.complete) { route = "downloads"; vm.dismiss() } }
+        val context = LocalContext.current
+        val incoming by graph.incoming.pending.collectAsStateWithLifecycle()
+        LaunchedEffect(incoming, state.adding, state.complete) {
+            val entry = incoming ?: return@LaunchedEffect
+            if (state.adding || state.complete) return@LaunchedEffect
+            if (vm.resolve(entry.text)) {
+                settingsOpen = false
+                route = "home"
+                graph.incoming.consume(entry.id)
+            }
+        }
+        LaunchedEffect(state.complete) {
+            if (state.complete) {
+                val target = if (state.openLibrary) "library" else "downloads"
+                state.notice?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+                route = target
+                vm.dismiss()
+            }
+        }
         BackHandler(settingsOpen || route != "home") {
             if (settingsOpen) settingsOpen = false else route = "home"
         }
@@ -159,6 +176,8 @@ object EditionUi {
     private fun Home(state: LiteResolveState, vm: LiteResolveViewModel, settings: () -> Unit) {
         val clipboard = LocalClipboardManager.current
         val keyboard = LocalSoftwareKeyboardController.current
+        val snackbar = remember { SnackbarHostState() }
+        val scope = rememberCoroutineScope()
         LaunchedEffect(state.input, state.autoFetchPending) {
             if (!state.autoFetchPending) return@LaunchedEffect
             delay(650)
@@ -180,7 +199,18 @@ object EditionUi {
                                 singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                                 keyboardActions = KeyboardActions(onGo = { keyboard?.hide(); vm.resolve() }))
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                PlaqueOutlinedButton(onClick = { clipboard.getText()?.text?.let { vm.resolve(it); keyboard?.hide() } }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Paste") }
+                                PlaqueOutlinedButton(onClick = {
+                                    val pasted = clipboard.getText()?.text
+                                    if (pasted.isNullOrBlank()) {
+                                        scope.launch {
+                                            snackbar.currentSnackbarData?.dismiss()
+                                            snackbar.showSnackbar("Clipboard is empty.")
+                                        }
+                                    } else {
+                                        vm.resolve(pasted)
+                                        keyboard?.hide()
+                                    }
+                                }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Paste") }
                                 PlaqueButton(onClick = { keyboard?.hide(); vm.resolve() }, enabled = state.input.isNotBlank(), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Fetch") }
                             }
                             Text("Formats appear automatically when you paste.", style = MaterialTheme.typography.bodySmall)
@@ -188,6 +218,7 @@ object EditionUi {
                     }
                 }
             }
+            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp))
         }
     }
 
@@ -197,7 +228,7 @@ object EditionUi {
         val state by vm.state.collectAsStateWithLifecycle()
         val context = LocalContext.current
         val uiScale by graph.settings.uiScale.collectAsStateWithLifecycle(initialValue = UiScale.COMPACT)
-        LaunchedEffect(text) { vm.initializeShare(text) }
+        LaunchedEffect(text, state.adding) { if (!state.adding) vm.initializeShare(text) }
         BackHandler { if (!state.adding) close() }
         LaunchedEffect(state.adding) { (context as? android.app.Activity)?.setFinishOnTouchOutside(!state.adding) }
         LaunchedEffect(state.complete) { if (state.complete) {

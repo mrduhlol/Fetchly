@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -29,17 +30,22 @@ fun LiteDownloads(vm: DownloadsViewModel, library: Boolean, onFetch: () -> Unit)
     var delete by remember { mutableStateOf<HistoryEntry?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var message by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(vm) { vm.messages.collect { message = it } }
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(vm) {
+        vm.messages.collect {
+            snackbar.currentSnackbarData?.dismiss()
+            snackbar.showSnackbar(it)
+        }
+    }
     val history = state.history.filter { if (library) it.status == DownloadStatus.COMPLETED else it.status != DownloadStatus.COMPLETED }
     val filtered = DownloadLibrary.filter(history, query, LibraryFilter.valueOf(filterName))
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             LitePanel(Modifier.fillMaxWidth()) {
                 Text(if (library) "Library" else "Downloads", style = MaterialTheme.typography.headlineMedium)
                 Text(if (library) "The things you chose to keep." else "One at a time. Every byte counts.")
                 if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (history.isNotEmpty()) {
                     OutlinedTextField(query, { query = it }, label = { Text("Search") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -85,14 +91,30 @@ fun LiteDownloads(vm: DownloadsViewModel, library: Boolean, onFetch: () -> Unit)
                 entry.errorMessage?.takeIf { entry.status != DownloadStatus.COMPLETED }?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (library) {
-                        TextButton(onClick = { scope.launch { message = EntryFiles.open(context, entry).message } }, enabled = entry.id !in busy) { Text("Open") }
-                        TextButton(onClick = { scope.launch { message = EntryFiles.share(context, entry).message } }, enabled = entry.id !in busy) { Text("Share") }
+                        TextButton(onClick = {
+                            scope.launch {
+                                EntryFiles.open(context, entry).message?.let {
+                                    snackbar.currentSnackbarData?.dismiss()
+                                    snackbar.showSnackbar(it)
+                                }
+                            }
+                        }, enabled = entry.id !in busy) { Text("Open") }
+                        TextButton(onClick = {
+                            scope.launch {
+                                EntryFiles.share(context, entry).message?.let {
+                                    snackbar.currentSnackbarData?.dismiss()
+                                    snackbar.showSnackbar(it)
+                                }
+                            }
+                        }, enabled = entry.id !in busy) { Text("Share") }
                     } else TextButton(onClick = { vm.retry(entry.id) }, enabled = entry.id !in busy) { Text("Retry") }
                     TextButton(onClick = { delete = entry }, enabled = entry.id !in busy) { Text(if (library) "Delete" else "Remove") }
                 }
             }
         }
         item { Spacer(Modifier.height(180.dp)) }
+    }
+    SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp))
     }
     delete?.let { entry ->
         AlertDialog(onDismissRequest = { delete = null }, title = { Text(if (library) "Delete this file?" else "Remove this entry?") },

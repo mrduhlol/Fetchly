@@ -26,6 +26,7 @@ import com.fetchly.app.ui.theme.FetchlyAppTheme
 class ShareDownloadActivity : ComponentActivity() {
     private var litePendingDownload: (() -> Unit)? = null
     private var permissionAnswered by mutableStateOf(false)
+    private var sharedText by mutableStateOf("")
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         if (BuildConfig.IS_LITE) {
             litePendingDownload?.invoke()
@@ -40,14 +41,19 @@ class ShareDownloadActivity : ComponentActivity() {
         window.setLayout((width * resources.displayMetrics.density).toInt(), WindowManager.LayoutParams.WRAP_CONTENT)
         val graph = (application as FetchlyApp).graph
         StandbyService.touch(this)
-        val sharedText = readSharedText(intent)
+        sharedText = readSharedText(intent)
         if (BuildConfig.IS_LITE) {
             setContent { EditionUi.Share(graph, sharedText, { action -> startDownload(action) }, { finish() }) }
             return
         }
         setContent {
-            val vm: ShareDownloadViewModel = viewModel { ShareDownloadViewModel(sharedText, graph.resolver, graph.queue) }
+            val vm: ShareDownloadViewModel = viewModel {
+                ShareDownloadViewModel(sharedText, graph.resolver, graph.queue, graph.settings.defaultQuality)
+            }
             val state by vm.state.collectAsStateWithLifecycle()
+            LaunchedEffect(sharedText) {
+                vm.replaceShare(sharedText)
+            }
             LaunchedEffect(permissionAnswered) {
                 if (permissionAnswered) { permissionAnswered = false; vm.download() }
             }
@@ -74,6 +80,14 @@ class ShareDownloadActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return
+        setIntent(intent)
+        StandbyService.touch(this)
+        sharedText = readSharedText(intent)
+    }
+
     private fun startDownload(download: () -> Unit) {
         val preferences = getSharedPreferences("share_download", MODE_PRIVATE)
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -88,27 +102,38 @@ class ShareDownloadActivity : ComponentActivity() {
     companion object {
         /** Read text only; never dereference a sender's content URI or grant ourselves file access. */
         internal fun readSharedText(intent: Intent?): String {
-            if (intent?.action != Intent.ACTION_SEND && intent?.action != Intent.ACTION_SEND_MULTIPLE) return ""
+            if (intent == null) return ""
+            if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return ""
             return runCatching {
-                val limit = 128 * 1024 + 1
-                val text = StringBuilder()
-                fun append(value: CharSequence?) {
-                    if (value.isNullOrBlank() || text.length >= limit) return
-                    if (text.isNotEmpty()) text.append('\n')
-                    text.append(value.take((limit - text.length).coerceAtLeast(0)))
+                val parts = ArrayList<CharSequence?>()
+                parts.add(intent.getCharSequenceExtra(Intent.EXTRA_TEXT))
+                if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+                    intent.getCharSequenceArrayListExtra(Intent.EXTRA_TEXT)?.take(50)?.let(parts::addAll)
                 }
-                append(intent?.getCharSequenceExtra(Intent.EXTRA_TEXT))
-                if (intent?.action == Intent.ACTION_SEND_MULTIPLE) {
-                    intent.getCharSequenceArrayListExtra(Intent.EXTRA_TEXT)?.take(50)?.forEach(::append)
-                }
-                val clip = intent?.clipData
+                val clip = intent.clipData
                 for (index in 0 until minOf(clip?.itemCount ?: 0, 50)) {
                     val item = clip?.getItemAt(index) ?: continue
-                    append(item.text)
-                    item.uri?.takeIf { it.scheme == "https" || it.scheme == "http" }?.let { append(it.toString()) }
+                    parts.add(item.text)
+                    item.uri?.takeIf { it.scheme == "https" || it.scheme == "http" }?.let { parts.add(it.toString()) }
                 }
-                text.toString()
+                combineSharedTextParts(parts)
             }.getOrDefault("")
         }
     }
+}
+
+/** Deduplicates identical EXTRA_TEXT and ClipData payloads before applying the 128 KiB cap. */
+internal fun combineSharedTextParts(parts: Iterable<CharSequence?>): String {
+    val limit = 128 * 1024 + 1
+    val seen = LinkedHashSet<String>()
+    val text = StringBuilder()
+    for (value in parts) {
+        if (value.isNullOrBlank()) continue
+        val candidate = value.trim().take(limit).toString()
+        if (!seen.add(candidate)) continue
+        if (text.length >= limit) break
+        if (text.isNotEmpty()) text.append('\n')
+        text.append(candidate.take((limit - text.length).coerceAtLeast(0)))
+    }
+    return text.toString()
 }

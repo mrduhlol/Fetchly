@@ -51,12 +51,14 @@ class HomeViewModel(
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
     private var resolveJob: Job? = null
     private var generation = 0
+    private var dismissedSuggestion: String? = null
 
     init {
         viewModelScope.launch {
-            incoming.text.collect { text ->
-                if (text == null) return@collect
-                incoming.consume()
+            incoming.pending.collect { entry ->
+                if (entry == null) return@collect
+                if (!incoming.consume(entry.id)) return@collect
+                val text = entry.text
                 // A share that carries a link is prefilled (the first usable
                 // one wins); a share with only a refused link, or none at
                 // all, says so instead of closing onto silence.
@@ -108,9 +110,23 @@ class HomeViewModel(
 
     /** Clipboard peek: offered as a chip the user taps, never auto-filled. */
     fun offerClipboard(text: String?) {
-        val url = if (com.fetchly.app.domain.batch.BatchLinks.parse(text.orEmpty()).urls.size > 1) text!!.take(128 * 1024 + 1) else UrlSecurity.extractFirstUrl(text) ?: return
+        val parsed = com.fetchly.app.domain.batch.BatchLinks.parse(text.orEmpty())
+        val candidate = when {
+            parsed.urls.size > 1 -> parsed.urls.joinToString("\n").take(com.fetchly.app.domain.batch.BatchLinks.MAX_INPUT)
+            else -> UrlSecurity.extractFirstUrl(text)
+        }
+        if (candidate == null) {
+            dismissedSuggestion = null
+            _state.update { if (it.suggestion != null) it.copy(suggestion = null) else it }
+            return
+        }
+        if (candidate == dismissedSuggestion) {
+            _state.update { if (it.suggestion != null) it.copy(suggestion = null) else it }
+            return
+        }
+        dismissedSuggestion = null
         _state.update {
-            if (!it.analyzing && it.input.isBlank() && it.suggestion == null) it.copy(suggestion = url) else it
+            if (!it.analyzing && it.input.isBlank()) it.copy(suggestion = candidate) else it
         }
     }
 
@@ -123,6 +139,7 @@ class HomeViewModel(
     }
 
     fun dismissSuggestion() {
+        dismissedSuggestion = _state.value.suggestion
         _state.update { it.copy(suggestion = null) }
     }
 

@@ -349,4 +349,50 @@ class HomeViewModelTest {
         assertEquals(com.fetchly.app.domain.model.QualityKind.AUDIO, session.batchKind)
     }
 
+    @Test fun `clipboard suggestion refreshes on new link, clears on non-link, and strips surrounding text`() =
+        runTest(mainDispatcher.dispatcher) {
+            val (vm, _) = viewModel(FakeRepository(ResolveOutcome.Success(info)))
+
+            vm.offerClipboard("https://youtu.be/first")
+            assertEquals("https://youtu.be/first", vm.state.value.suggestion)
+
+            vm.offerClipboard("private note https://youtu.be/one secret https://youtu.be/two")
+            assertEquals("https://youtu.be/one\nhttps://youtu.be/two", vm.state.value.suggestion)
+            assertFalse(vm.state.value.suggestion!!.contains("private"))
+            assertFalse(vm.state.value.suggestion!!.contains("secret"))
+
+            vm.offerClipboard("my secret password without any link")
+            assertNull(vm.state.value.suggestion)
+
+            vm.offerClipboard("https://youtu.be/dismissed")
+            assertEquals("https://youtu.be/dismissed", vm.state.value.suggestion)
+            vm.dismissSuggestion()
+            assertNull(vm.state.value.suggestion)
+            vm.offerClipboard("https://youtu.be/dismissed")
+            assertNull(vm.state.value.suggestion)
+            vm.offerClipboard("https://youtu.be/fresh")
+            assertEquals("https://youtu.be/fresh", vm.state.value.suggestion)
+        }
+
+    @Test fun `incoming links guarded consume never drops a newer concurrent share`() {
+        val incoming = IncomingLinks()
+        incoming.share("https://youtu.be/first")
+        val firstPending = incoming.pending.value!!
+
+        incoming.share("https://youtu.be/second")
+        assertFalse(incoming.consume("https://youtu.be/first"))
+        assertFalse(incoming.consume(firstPending.id))
+        assertEquals("https://youtu.be/second", incoming.text.value)
+
+        val secondPending = incoming.pending.value!!
+        incoming.share("https://youtu.be/second")
+        assertFalse(incoming.consume(secondPending.id))
+        assertEquals("https://youtu.be/second", incoming.text.value)
+
+        val thirdPending = incoming.pending.value!!
+        assertTrue(incoming.consume(thirdPending.id))
+        assertNull(incoming.text.value)
+        assertNull(incoming.pending.value)
+    }
+
 }

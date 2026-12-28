@@ -2,6 +2,7 @@ package com.fetchly.app.ui.settings
 
 import com.fetchly.app.data.engine.YtDlpEngine
 import org.json.JSONObject
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.CancellationException
@@ -22,11 +23,31 @@ import kotlinx.coroutines.launch
  * store, plus the one history action. There is deliberately nothing else a
  * user can configure — Fetchly runs entirely on this device.
  */
-class SettingsViewModel(
-    private val settings: SettingsStore,
-    private val history: HistoryRepository,
-    private val engine: YtDlpEngine,
+class SettingsViewModel internal constructor(
+    themeFlow: Flow<ThemeChoice>,
+    defaultQualityFlow: Flow<DefaultQuality>,
+    uiScaleFlow: Flow<UiScale>,
+    private val writeTheme: suspend (ThemeChoice) -> Unit,
+    private val writeDefaultQuality: suspend (DefaultQuality) -> Unit,
+    private val writeUiScale: suspend (UiScale) -> Unit,
+    private val clearHistoryAction: suspend () -> Unit,
+    private val runEngineMaintenance: suspend (String) -> String,
 ) : ViewModel() {
+
+    constructor(
+        settings: SettingsStore,
+        history: HistoryRepository,
+        engine: YtDlpEngine,
+    ) : this(
+        themeFlow = settings.theme,
+        defaultQualityFlow = settings.defaultQuality,
+        uiScaleFlow = settings.uiScale,
+        writeTheme = settings::setTheme,
+        writeDefaultQuality = settings::setDefaultQuality,
+        writeUiScale = settings::setUiScale,
+        clearHistoryAction = history::clear,
+        runEngineMaintenance = engine::maintenance,
+    )
 
     data class EngineState(
         val message: String = "Checking installed engine…",
@@ -39,6 +60,8 @@ class SettingsViewModel(
     val engineState = _engineState.asStateFlow()
     private val _historyMessage = MutableStateFlow<String?>(null)
     val historyMessage = _historyMessage.asStateFlow()
+    private val _settingsError = MutableStateFlow<String?>(null)
+    val settingsError: StateFlow<String?> = _settingsError.asStateFlow()
 
     init { maintainEngine("status") }
 
@@ -51,7 +74,7 @@ class SettingsViewModel(
         })
         viewModelScope.launch {
             try {
-                val report = JSONObject(engine.maintenance(action))
+                val report = JSONObject(runEngineMaintenance(action))
                 _engineState.value = if (report.optBoolean("ok")) EngineState(
                     message = report.optString("message"),
                     available = report.optBoolean("available"),
@@ -67,32 +90,43 @@ class SettingsViewModel(
         }
     }
 
-    val theme: StateFlow<ThemeChoice> = settings.theme
+    val theme: StateFlow<ThemeChoice> = themeFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, ThemeChoice.SYSTEM)
 
-    val defaultQuality: StateFlow<DefaultQuality> = settings.defaultQuality
+    val defaultQuality: StateFlow<DefaultQuality> = defaultQualityFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, DefaultQuality.ASK)
 
-    val uiScale: StateFlow<UiScale> = settings.uiScale
+    val uiScale: StateFlow<UiScale> = uiScaleFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, UiScale.COMPACT)
 
-    fun setTheme(choice: ThemeChoice) {
-        viewModelScope.launch { settings.setTheme(choice) }
+    fun setTheme(choice: ThemeChoice) = savePreference { writeTheme(choice) }
+
+    fun setDefaultQuality(choice: DefaultQuality) = savePreference { writeDefaultQuality(choice) }
+
+    fun setUiScale(choice: UiScale) = savePreference { writeUiScale(choice) }
+
+    fun clearSettingsError() {
+        _settingsError.value = null
     }
 
-    fun setDefaultQuality(choice: DefaultQuality) {
-        viewModelScope.launch { settings.setDefaultQuality(choice) }
-    }
-
-    fun setUiScale(choice: UiScale) {
-        viewModelScope.launch { settings.setUiScale(choice) }
+    private fun savePreference(write: suspend () -> Unit) {
+        viewModelScope.launch {
+            _settingsError.value = null
+            try {
+                write()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _settingsError.value = "Couldn't save your setting. Check available storage and try again."
+            }
+        }
     }
 
     /** Empties the list; files already published stay in the media library. */
     fun clearHistory() {
         viewModelScope.launch {
             try {
-                history.clear()
+                clearHistoryAction()
                 _historyMessage.value = "Finished history cleared. Active downloads and saved files stay."
             } catch (cancelled: CancellationException) {
                 throw cancelled

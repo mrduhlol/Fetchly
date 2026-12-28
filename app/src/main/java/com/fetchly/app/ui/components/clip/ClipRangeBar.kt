@@ -78,6 +78,7 @@ fun ClipRangeBar(
 
         Spacer(modifier = Modifier.height(4.dp))
 
+        val selectedPreset = ClipPreset.matching(range)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -87,9 +88,8 @@ fun ClipRangeBar(
         ) {
             ClipPreset.entries.forEach { preset ->
                 val presetRange = preset.apply(range.totalDurationSec)
-                val selected = enabled && range == presetRange
                 FilterChip(
-                    selected = selected,
+                    selected = preset == selectedPreset,
                     onClick = { onRangeChange(presetRange) },
                     enabled = enabled,
                     label = {

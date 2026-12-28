@@ -34,6 +34,17 @@ enum class ClipPreset(val label: String) {
         MIDDLE_60S -> ClipRange.middle60s(totalDurationSec)
         LAST_30S -> ClipRange.last30s(totalDurationSec)
     }
+
+    companion object {
+        /**
+         * Returns the single preset matching [range], or `null` when disabled or custom.
+         * Enum declaration order gives [FULL] precedence when short media collapses presets.
+         */
+        fun matching(range: ClipRange): ClipPreset? {
+            if (range.totalDurationSec <= 0L) return null
+            return entries.firstOrNull { it.apply(range.totalDurationSec) == range }
+        }
+    }
 }
 
 /**
@@ -91,11 +102,11 @@ data class ClipRange(
         "*${formatTimestamp(startSec)}-${formatTimestamp(endSec)}"
 
     /**
-     * Returns the yt-dlp `--download-sections` argument, or `null` if the full media is selected
-     * or [totalDurationSec] is `0`.
+     * Returns the yt-dlp `--download-sections` argument, or `null` if the full media is selected,
+     * [totalDurationSec] is `0`, or the range has zero duration (`startSec >= endSec`).
      */
     fun toDownloadSectionsArgOrNull(): String? =
-        if (isFullRange || totalDurationSec <= 0L) null else toDownloadSectionsArg()
+        if (isFullRange || totalDurationSec <= 0L || startSec >= endSec) null else toDownloadSectionsArg()
 
     fun first30s(): ClipRange = first30s(totalDurationSec)
     fun last30s(): ClipRange = last30s(totalDurationSec)

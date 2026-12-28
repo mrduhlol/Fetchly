@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -14,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
@@ -40,6 +42,7 @@ fun LiteSettings(vm: SettingsViewModel, onBack: () -> Unit) {
     val uiScale by vm.uiScale.collectAsStateWithLifecycle()
     val engine by vm.engineState.collectAsStateWithLifecycle()
     val historyMessage by vm.historyMessage.collectAsStateWithLifecycle()
+    val settingsError by vm.settingsError.collectAsStateWithLifecycle()
     DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) notifications = NotificationManagerCompat.from(context).areNotificationsEnabled()
@@ -51,6 +54,7 @@ fun LiteSettings(vm: SettingsViewModel, onBack: () -> Unit) {
         LitePanel(Modifier.fillMaxWidth()) {
             TextButton(onClick = onBack) { Text("Back") }
             Text("Settings", style = MaterialTheme.typography.headlineMedium)
+            settingsError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Text("App zoom", style = MaterialTheme.typography.titleMedium)
             Text("Choose how large Fetchly Lite appears.", style = MaterialTheme.typography.bodySmall)
             FlowRow(
@@ -72,16 +76,30 @@ fun LiteSettings(vm: SettingsViewModel, onBack: () -> Unit) {
                 }
             }
             HorizontalDivider()
-            Text("Notifications", style = MaterialTheme.typography.titleMedium)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (notifications) "On" else "Off", Modifier.weight(1f))
-                Switch(notifications, onCheckedChange = {
-                    systemError = runCatching {
-                        context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
-                        null
-                    }.getOrElse { "Couldn't open notification settings. Open Fetchly Lite in Android Settings." }
-                })
+            val openNotificationSettings = {
+                systemError = runCatching {
+                    context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                    null
+                }.getOrElse { "Couldn't open notification settings. Open Fetchly Lite in Android Settings." }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = touchTarget.height)
+                    .toggleable(
+                        value = notifications,
+                        role = Role.Switch,
+                        onValueChange = { openNotificationSettings() },
+                    )
+                    .semantics(mergeDescendants = true) {},
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Notifications", style = MaterialTheme.typography.titleMedium)
+                    Text(if (notifications) "On" else "Off", style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(checked = notifications, onCheckedChange = null)
             }
             Text("Change notification access in Android's notification settings. Android may still list active background transfers in its task manager.", style = MaterialTheme.typography.bodySmall)
             systemError?.let { Text(it, color = MaterialTheme.colorScheme.error) }

@@ -1,12 +1,15 @@
 package com.fetchly.app.ui.share
 
 import com.fetchly.app.MainDispatcherRule
+import com.fetchly.app.combineSharedTextParts
 import com.fetchly.app.data.download.*
 import com.fetchly.app.data.repository.*
 import com.fetchly.app.domain.batch.BatchFixture
+import com.fetchly.app.domain.batch.BatchLinks
 import com.fetchly.app.domain.model.*
 import com.fetchly.app.domain.resolve.ResolveUrlUseCase
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
 import org.junit.Rule
@@ -135,5 +138,65 @@ class ShareDownloadViewModelTest {
         advanceUntilIdle(); assertEquals(file, vm.state.value.selected)
         assertEquals(listOf(file), vm.state.value.options)
         assertTrue(vm.state.value.canDownload)
+    }
+
+    @Test fun `ask default quality leaves format unselected on resolve and kind switch while best preselects`() = runTest(main.dispatcher) {
+        val outcome = ResolveOutcome.Success(media.copy(options = listOf(video, audio)))
+        val askVm = ShareDownloadViewModel(media.sourceUrl, resolver(outcome), Commands(), flowOf(DefaultQuality.ASK))
+        advanceUntilIdle()
+        assertEquals(QualityKind.VIDEO, askVm.state.value.kind)
+        assertNull(askVm.state.value.selected)
+        assertFalse(askVm.state.value.canDownload)
+
+        askVm.select(video.id)
+        assertEquals(video, askVm.state.value.selected)
+        assertTrue(askVm.state.value.canDownload)
+
+        askVm.selectKind(QualityKind.AUDIO)
+        assertEquals(QualityKind.AUDIO, askVm.state.value.kind)
+        assertNull(askVm.state.value.selected)
+        assertFalse(askVm.state.value.canDownload)
+
+        val bestVm = ShareDownloadViewModel(media.sourceUrl, resolver(outcome), Commands(), flowOf(DefaultQuality.BEST))
+        advanceUntilIdle()
+        assertEquals(video, bestVm.state.value.selected)
+        bestVm.selectKind(QualityKind.AUDIO)
+        assertEquals(audio, bestVm.state.value.selected)
+    }
+
+    @Test fun `replaceShare updates active share on new intent and preserves state on identical text`() = runTest(main.dispatcher) {
+        val first = "https://example.com/first"
+        val second = "https://example.com/second"
+        val resolver = ResolveUrlUseCase(object : MediaRepository {
+            override suspend fun analyze(url: String, onStage: (String) -> Unit) =
+                ResolveOutcome.Success(media.copy(sourceUrl = url, options = listOf(video, audio)))
+        })
+        val vm = ShareDownloadViewModel(first, resolver, Commands(), flowOf(DefaultQuality.ASK))
+        advanceUntilIdle()
+        vm.select(video.id)
+        assertEquals(video, vm.state.value.selected)
+
+        vm.replaceShare(first)
+        advanceUntilIdle()
+        assertEquals(first, vm.state.value.media?.sourceUrl)
+        assertEquals(video, vm.state.value.selected)
+
+        vm.replaceShare(second)
+        advanceUntilIdle()
+        assertEquals(second, vm.state.value.media?.sourceUrl)
+        assertNull(vm.state.value.selected)
+    }
+
+    @Test fun `combineSharedTextParts deduplicates identical 70 KiB EXTRA_TEXT and ClipData without hitting cap`() {
+        val payload = "https://example.com/watch " + "a".repeat(70 * 1024)
+        val combined = combineSharedTextParts(listOf(payload, payload))
+        assertEquals(payload, combined)
+        val parsed = BatchLinks.parse(combined)
+        assertFalse(parsed.overLimit)
+        assertEquals(listOf("https://example.com/watch"), parsed.urls)
+
+        val secondPayload = "https://example.com/other " + "b".repeat(70 * 1024)
+        val distinctCombined = combineSharedTextParts(listOf(payload, secondPayload))
+        assertTrue(BatchLinks.parse(distinctCombined).overLimit)
     }
 }

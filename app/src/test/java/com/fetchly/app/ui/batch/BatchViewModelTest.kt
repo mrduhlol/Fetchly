@@ -74,13 +74,41 @@ class BatchViewModelTest {
     @Test fun `cancelled checks discard a late non cooperative result`() = runTest(main.dispatcher) {
         val repo = object : MediaRepository {
             override suspend fun analyze(url: String, onStage: (String) -> Unit): ResolveOutcome {
+                onStage("Reading source…")
                 withContext(NonCancellable) { delay(100) }
                 return ResolveOutcome.Success(BatchFixture.media)
             }
         }
         val vm = BatchViewModel(ResolveUrlUseCase(repo), ResolveSession(), Commands())
-        vm.input("https://example.com/a"); vm.check(); runCurrent(); vm.cancel(); advanceUntilIdle()
+        vm.input("https://example.com/a\nhttps://example.com/b"); vm.check(); runCurrent(); vm.cancel(); advanceUntilIdle()
         assertFalse(vm.state.value.checking)
-        assertNull(vm.state.value.rows.single().media)
+        assertNull(vm.state.value.rows[0].media)
+        assertEquals("Check cancelled", vm.state.value.rows[0].message)
+        assertEquals("Waiting to check", vm.state.value.rows[1].message)
+    }
+
+    @Test fun `selecting a valid format clears stale no-matching-media status`() = runTest(main.dispatcher) {
+        val videoOnly = BatchFixture.media.copy(sourceUrl = "https://example.com/v")
+        val repo = object : MediaRepository {
+            override suspend fun analyze(url: String, onStage: (String) -> Unit) =
+                ResolveOutcome.Success(videoOnly)
+        }
+        val vm = BatchViewModel(ResolveUrlUseCase(repo), ResolveSession(), Commands())
+        vm.quality(com.fetchly.app.domain.batch.BatchQuality.AUDIO)
+        vm.input(videoOnly.sourceUrl)
+        vm.check()
+        advanceUntilIdle()
+        assertEquals("No matching media available", vm.state.value.rows.single().message)
+        assertNull(vm.state.value.rows.single().option)
+
+        vm.option(videoOnly.sourceUrl, BatchFixture.option.id)
+        assertEquals(BatchFixture.option, vm.state.value.rows.single().option)
+        assertEquals("Ready", vm.state.value.rows.single().message)
+
+        vm.quality(com.fetchly.app.domain.batch.BatchQuality.AUDIO)
+        assertEquals("No matching media available", vm.state.value.rows.single().message)
+
+        vm.quality(com.fetchly.app.domain.batch.BatchQuality.BEST)
+        assertEquals("Ready", vm.state.value.rows.single().message)
     }
 }

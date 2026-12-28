@@ -2,6 +2,7 @@ package com.fetchly.app.ui.result
 
 import com.fetchly.app.ui.components.PlaqueButton
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -38,6 +39,7 @@ fun ResultScreen(
     onQueued: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    BackHandler(enabled = state.enqueuing) {}
     LaunchedEffect(state.queued) {
         if (state.queued) {
             viewModel.consumeQueued()
@@ -60,7 +62,7 @@ fun ResultScreen(
     }
     Box(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 640.dp).fillMaxSize()) {
-            ScreenTopBar(title = "Fetch options", onBack = onBack)
+            ScreenTopBar(title = "Fetch options", onBack = { if (!state.enqueuing) onBack() })
             if (media == null) {
                 EmptyState(Icons.Filled.PlayArrow, "No preview yet", "Go back and fetch a link to see its available formats.", Modifier.weight(1f))
             } else {

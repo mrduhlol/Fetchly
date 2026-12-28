@@ -46,16 +46,45 @@ class ResolveSession {
  */
 class IncomingLinks {
 
+    data class Pending(val id: Long, val text: String)
+
+    private val lock = Any()
+    private var nextId = 0L
+
+    private val _pending = MutableStateFlow<Pending?>(null)
+    val pending: StateFlow<Pending?> = _pending.asStateFlow()
+
     private val _text = MutableStateFlow<String?>(null)
     val text: StateFlow<String?> = _text.asStateFlow()
 
     fun share(raw: String) {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return
-        _text.value = trimmed.take(MAX_LENGTH)
+        val bounded = trimmed.take(MAX_LENGTH)
+        synchronized(lock) {
+            _pending.value = Pending(++nextId, bounded)
+            _text.value = bounded
+        }
     }
 
-    fun consume() {
+    /** Consumes the current link only if it still matches [expected], so newer links are never dropped. */
+    fun consume(expected: String): Boolean = synchronized(lock) {
+        if (_text.value != expected) return false
+        _pending.value = null
+        _text.value = null
+        true
+    }
+
+    /** Consumes the current link only if its event [id] matches, even when the same URL is re-shared. */
+    fun consume(id: Long): Boolean = synchronized(lock) {
+        if (_pending.value?.id != id) return false
+        _pending.value = null
+        _text.value = null
+        true
+    }
+
+    fun consume() = synchronized(lock) {
+        _pending.value = null
         _text.value = null
     }
 

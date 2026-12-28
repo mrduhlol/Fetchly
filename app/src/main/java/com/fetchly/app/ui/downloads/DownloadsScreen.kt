@@ -290,10 +290,8 @@ private fun ActiveCard(active: ActiveDownload, enabled: Boolean, onCancel: () ->
                         contentDescription = if (paused) "Resume download" else "Pause download",
                         tint = if (paused) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface)
                 }
-                if (!paused) {
-                    IconButton(onClick = onCancel, enabled = enabled) {
-                        Icon(Icons.Filled.Close, contentDescription = "Cancel this download")
-                    }
+                IconButton(onClick = onCancel, enabled = enabled) {
+                    Icon(Icons.Filled.Close, contentDescription = "Cancel this download")
                 }
             }
             Spacer(Modifier.height(10.dp))

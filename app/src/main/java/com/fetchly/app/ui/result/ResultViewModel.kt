@@ -49,19 +49,32 @@ class ResultViewModel(
     val state: StateFlow<ResultUiState> = _state.asStateFlow()
 
     private var qualityPreference = DefaultQuality.ASK
+    private var userInteracted = false
 
     init {
         viewModelScope.launch {
-            val choice = defaultQuality.first()
+            val choice = try {
+                defaultQuality.first()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                DefaultQuality.ASK
+            }
             qualityPreference = choice
-            _state.update { it.copy(selectedId = preselect(it.visibleOptions, choice)) }
+            _state.update { current ->
+                if (userInteracted || current.selectedId != null || current.enqueuing || current.queued) current
+                else current.copy(selectedId = preselect(current.visibleOptions, choice))
+            }
         }
     }
 
     fun select(optionId: String) {
         _state.update {
             if (it.enqueuing || it.visibleOptions.none { option -> option.id == optionId }) it
-            else it.copy(selectedId = optionId)
+            else {
+                userInteracted = true
+                it.copy(selectedId = optionId)
+            }
         }
     }
 

@@ -39,6 +39,7 @@ import com.fetchly.app.ui.theme.TheatreStepShape
 import com.fetchly.app.ui.components.StatusCard
 import com.fetchly.app.ui.components.RecoveryActions
 import com.fetchly.app.ui.components.UrlInput
+import kotlinx.coroutines.launch
 
 @Composable
 fun HomeScreen(
@@ -50,6 +51,8 @@ fun HomeScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val clipboard = LocalClipboardManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     val fetch = { keyboard?.hide(); viewModel.fetch() }
 
     LifecycleResumeEffect(Unit) {
@@ -115,7 +118,17 @@ fun HomeScreen(
                             Text("Start with a link", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
                             PlaqueOutlinedButton(
                                 enabled = !state.analyzing,
-                                onClick = { clipboard.getText()?.text?.let(viewModel::onInputChange) },
+                                onClick = {
+                                    val pasted = clipboard.getText()?.text
+                                    if (pasted.isNullOrBlank()) {
+                                        scope.launch {
+                                            snackbar.currentSnackbarData?.dismiss()
+                                            snackbar.showSnackbar("Clipboard is empty.")
+                                        }
+                                    } else {
+                                        viewModel.onInputChange(pasted)
+                                    }
+                                },
                             ) {
                                 Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
@@ -159,6 +172,7 @@ fun HomeScreen(
                 modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp),
             )
         }
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp))
     }
 }
 
@@ -211,13 +225,15 @@ private fun ClipboardSuggestion(
             )
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
+                val lines = url.lines().filter { it.isNotBlank() }
+                val preview = if (lines.size > 1) "${lines.size} links · ${lines.first()}" else url
                 Text(
                     "Paste from clipboard",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
                 Text(
-                    url,
+                    preview,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                     maxLines = 1,

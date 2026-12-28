@@ -43,13 +43,30 @@ class ShareDownloadViewModel(
     text: String,
     private val resolver: ResolveUrlUseCase,
     private val commands: DownloadCommands,
+    private val defaultQuality: Flow<DefaultQuality> = flowOf(DefaultQuality.BEST),
 ) : ViewModel() {
     private val mutable = MutableStateFlow(ShareDownloadState())
     val state = mutable.asStateFlow()
     private var checkJob: Job? = null
     private var generation = 0
+    private var qualityPreference = DefaultQuality.BEST
+    private var currentShareText = text
 
     init {
+        loadShare(text)
+    }
+
+    /** Replaces the active share when a new share intent arrives, while preserving config-change state. */
+    fun replaceShare(text: String) {
+        if (state.value.adding || text == currentShareText) return
+        currentShareText = text
+        generation++
+        checkJob?.cancel()
+        checkJob = null
+        loadShare(text)
+    }
+
+    private fun loadShare(text: String) {
         val parsed = BatchLinks.parse(text)
         mutable.value = ShareDownloadState(urls = parsed.urls, error = when {
             parsed.overLimit -> "This share contains too much text. Share one post link instead."
@@ -77,6 +94,15 @@ class ShareDownloadViewModel(
             when (result) {
                 is ResolveOutcome.Failed -> mutable.update { it.copy(checking = false, error = result.message) }
                 is ResolveOutcome.Success -> {
+                    val quality = try {
+                        defaultQuality.first()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        DefaultQuality.BEST
+                    }
+                    if (token != generation) return@launch
+                    qualityPreference = quality
                     val media = result.info
                     val kind = media.options.firstOrNull { it.kind == QualityKind.VIDEO && !it.silentVideo }?.kind
                         ?: media.options.firstOrNull { it.kind == QualityKind.AUDIO }?.kind
@@ -85,7 +111,7 @@ class ShareDownloadViewModel(
                         if (kind == QualityKind.VIDEO) all.filter { it.container == "mp4" }.ifEmpty { all } else all
                     }
                     mutable.update { it.copy(checking = false, media = media, kind = kind,
-                        selectedId = ResultViewModel.preselect(options, DefaultQuality.BEST),
+                        selectedId = ResultViewModel.preselect(options, quality),
                         error = if (options.isEmpty()) "The source returned no downloadable formats." else null) }
                 }
             }
@@ -99,15 +125,17 @@ class ShareDownloadViewModel(
             if (kind == QualityKind.VIDEO) all.filter { it.container == "mp4" }.ifEmpty { all } else all
         }
         if (options.isEmpty()) return
-        mutable.update { it.copy(kind = kind, videoContainer = "mp4", selectedId = ResultViewModel.preselect(options, DefaultQuality.BEST), silentConfirmed = false, error = null) }
+        mutable.update { it.copy(kind = kind, videoContainer = "mp4", selectedId = ResultViewModel.preselect(options, qualityPreference), silentConfirmed = false, error = null) }
     }
     fun selectContainer(container: String) {
         val current = state.value
         if (current.adding || current.receipt != null || container !in listOf("mp4", "mkv")) return
         val options = current.media?.options.orEmpty().filter { it.kind == QualityKind.VIDEO && it.container == container }
         if (options.isEmpty()) return
-        val selected = options.firstOrNull { it.label == current.selected?.label } ?: options.first()
-        mutable.update { it.copy(videoContainer = container, selectedId = selected.id, silentConfirmed = false) }
+        val selectedId = current.selected?.let { existing ->
+            (options.firstOrNull { it.label == existing.label } ?: options.first()).id
+        } ?: ResultViewModel.preselect(options, qualityPreference)
+        mutable.update { it.copy(videoContainer = container, selectedId = selectedId, silentConfirmed = false) }
     }
 
     fun select(id: String) {

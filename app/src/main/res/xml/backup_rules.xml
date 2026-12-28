@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Exclude local download history database (contains source URLs) while preserving preferences. -->
+    <exclude domain="database" path="fetchly.db" />
+    <exclude domain="database" path="fetchly.db-journal" />
+    <exclude domain="database" path="fetchly.db-wal" />
+    <exclude domain="database" path="fetchly.db-shm" />
+</full-backup-content>

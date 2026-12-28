@@ -83,5 +83,23 @@ class ClipRangeModelTest {
         val full = ClipRange.full(180L)
         assertEquals("*00:00-03:00", full.toDownloadSectionsArg())
         assertNull(full.toDownloadSectionsArgOrNull())
+
+        val zeroDuration = ClipRange(startSec = 45L, endSec = 45L, totalDurationSec = 180L)
+        assertNull(zeroDuration.toDownloadSectionsArgOrNull())
+
+        val invertedClamped = ClipRange.clamped(startSec = 80L, endSec = 40L, totalDurationSec = 120L)
+        assertNull(invertedClamped.toDownloadSectionsArgOrNull())
+    }
+
+    @Test
+    fun presetMatching_selectsAtMostOneChipEvenForShortMedia() {
+        assertEquals(ClipPreset.FULL, ClipPreset.matching(ClipRange.full(20L)))
+        assertEquals(ClipPreset.FULL, ClipPreset.matching(ClipRange.first30s(20L)))
+        assertEquals(ClipPreset.FULL, ClipPreset.matching(ClipRange.full(60L)))
+        assertEquals(ClipPreset.FIRST_30S, ClipPreset.matching(ClipRange.first30s(180L)))
+        assertEquals(ClipPreset.MIDDLE_60S, ClipPreset.matching(ClipRange.middle60s(180L)))
+        assertEquals(ClipPreset.LAST_30S, ClipPreset.matching(ClipRange.last30s(180L)))
+        assertNull(ClipPreset.matching(ClipRange(15L, 45L, 180L)))
+        assertNull(ClipPreset.matching(ClipRange.full(0L)))
     }
 }

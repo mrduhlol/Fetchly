@@ -10,8 +10,11 @@ import com.fetchly.app.domain.model.QualityKind
 import com.fetchly.app.domain.model.QualityOption
 import com.fetchly.app.domain.model.StreamRef
 import com.fetchly.app.domain.session.ResolveSession
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -237,5 +240,37 @@ class ResultViewModelTest {
         session.clear()
         assertNull(session.preferredKind)
     }
+
+    @Test
+    fun `late defaultQuality emission does not overwrite a manual user selection`() =
+        runTest(mainDispatcher.dispatcher) {
+            val v720 = option("v720", "720p", QualityKind.VIDEO).copy(
+                streams = listOf(stream.copy(height = 720)),
+            )
+            val multiVideo = media.copy(options = listOf(option("v1080", "1080p", QualityKind.VIDEO), v720))
+            val bestGate = CompletableDeferred<DefaultQuality>()
+            val vmBest = ResultViewModel(
+                ResolveSession().apply { hold(multiVideo) },
+                flow { emit(bestGate.await()) },
+                FakeCommands(),
+            )
+            runCurrent()
+            vmBest.select("v720")
+            bestGate.complete(DefaultQuality.BEST)
+            advanceUntilIdle()
+            assertEquals("v720", vmBest.state.value.selectedId)
+
+            val askGate = CompletableDeferred<DefaultQuality>()
+            val vmAsk = ResultViewModel(
+                ResolveSession().apply { hold(multiVideo) },
+                flow { emit(askGate.await()) },
+                FakeCommands(),
+            )
+            runCurrent()
+            vmAsk.select("v720")
+            askGate.complete(DefaultQuality.ASK)
+            advanceUntilIdle()
+            assertEquals("v720", vmAsk.state.value.selectedId)
+        }
 
 }

@@ -3,6 +3,8 @@ package com.fetchly.app.lite
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.fetchly.app.data.download.DownloadCommands
+import com.fetchly.app.data.download.EnqueueDisposition
+import com.fetchly.app.data.download.EnqueueReceipt
 import com.fetchly.app.data.repository.ResolveOutcome
 import com.fetchly.app.domain.batch.BatchLinks
 import com.fetchly.app.domain.model.*
@@ -43,10 +45,12 @@ data class LiteResolveState(
     val error: String? = null, val adding: Boolean = false,
     val silentConfirmed: Boolean = false, val complete: Boolean = false,
     val notice: String? = null,
+    val receipts: List<EnqueueReceipt> = emptyList(),
     val autoFetchPending: Boolean = false,
 ) {
     fun option(index: Int): QualityOption? = items.getOrNull(index)?.options?.firstOrNull { it.id == choices[index] }
     val silent: Boolean get() = selected.any { option(it)?.silentVideo == true }
+    val openLibrary: Boolean get() = receipts.isNotEmpty() && receipts.all { it.disposition == EnqueueDisposition.SAVED }
     val canDownload: Boolean get() = selected.isNotEmpty() && selected.all { option(it) != null } &&
         !loading && !adding && !complete && (!silent || silentConfirmed)
 }
@@ -62,10 +66,13 @@ class LiteResolveViewModel(
     private var job: Job? = null
     private var generation = 0
     private var shareInitialized = false
+    private var lastShareText: String? = null
 
     fun initializeShare(text: String) {
-        if (shareInitialized) return
+        if (state.value.adding) return
+        if (shareInitialized && lastShareText == text) return
         shareInitialized = true
+        lastShareText = text
         resolve(text)
     }
 
@@ -76,14 +83,14 @@ class LiteResolveViewModel(
         mutable.value = LiteResolveState(input = text.take(128 * 1024 + 1), autoFetchPending = true)
     }
 
-    fun resolve(text: String = state.value.input) {
-        if (state.value.adding) return
+    fun resolve(text: String = state.value.input): Boolean {
+        if (state.value.adding) return false
         job?.cancel()
         val token = ++generation
         val parsed = BatchLinks.parse(text)
         if (parsed.overLimit || parsed.urls.size != 1) {
             mutable.value = LiteResolveState(input = text, error = "Paste one public post or media link. A post can contain multiple items.")
-            return
+            return true
         }
         mutable.value = LiteResolveState(input = text, loading = true, stage = "Checking the link…")
         job = viewModelScope.launch {
@@ -95,7 +102,14 @@ class LiteResolveViewModel(
                     is ResolveOutcome.Success -> if (token == generation) {
                         val source = result.info.items.ifEmpty { listOf(result.info) }
                         val items = source.map { it.copy(options = LiteFormats.options(it)) }.filter { it.options.isNotEmpty() }
-                        val best = quality.first() == DefaultQuality.BEST
+                        val best = try {
+                            quality.first() == DefaultQuality.BEST
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            true
+                        }
+                        if (token != generation) return@launch
                         mutable.update { it.copy(loading = false, items = items,
                             selected = items.indices.toSet(), choices = items.mapIndexed { index, info ->
                                 val preferred = info.options.filter { it.kind == QualityKind.VIDEO && !it.silentVideo }
@@ -111,6 +125,7 @@ class LiteResolveViewModel(
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { if (token == generation) mutable.update { it.copy(loading = false, error = "Couldn't check the link. Check your connection and retry.") } }
         }
+        return true
     }
 
     fun focus(index: Int) { if (!state.value.adding) mutable.update { it.copy(focused = index) } }
@@ -132,15 +147,50 @@ class LiteResolveViewModel(
         mutable.update { it.copy(adding = true, error = null) }
         viewModelScope.launch {
             val remaining = snapshot.selected.toMutableSet()
+            val receipts = snapshot.receipts.toMutableList()
             try {
                 for (index in snapshot.selected.sorted()) {
-                    commands.enqueueWithReceipt(snapshot.items[index], requireNotNull(snapshot.option(index)))
+                    val receipt = commands.enqueueWithReceipt(snapshot.items[index], requireNotNull(snapshot.option(index)))
+                    receipts += receipt
                     remaining.remove(index)
-                    mutable.update { it.copy(selected = remaining.toSet()) }
+                    mutable.update { it.copy(selected = remaining.toSet(), receipts = receipts.toList()) }
                 }
-                mutable.update { it.copy(adding = false, complete = true, notice = "Added to downloads.") }
+                mutable.update {
+                    it.copy(
+                        adding = false,
+                        complete = true,
+                        receipts = receipts.toList(),
+                        notice = summarizeReceipts(receipts),
+                    )
+                }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { mutable.update { it.copy(adding = false, error = "Couldn't queue ${remaining.size} item(s). Retry to add the remaining items.") } }
+            catch (_: Exception) {
+                mutable.update {
+                    it.copy(
+                        adding = false,
+                        receipts = receipts.toList(),
+                        error = "Couldn't queue ${remaining.size} item(s). Retry to add the remaining items.",
+                    )
+                }
+            }
+        }
+    }
+
+    private fun summarizeReceipts(receipts: List<EnqueueReceipt>): String {
+        if (receipts.isEmpty()) return "Added to downloads."
+        val queued = receipts.count { it.disposition == EnqueueDisposition.QUEUED }
+        val active = receipts.count { it.disposition == EnqueueDisposition.ACTIVE }
+        val saved = receipts.count { it.disposition == EnqueueDisposition.SAVED }
+        return when {
+            saved == receipts.size -> "Already saved in Library."
+            queued == receipts.size -> "Added to downloads."
+            active == receipts.size ->
+                if (receipts.size == 1) EnqueueDisposition.ACTIVE.message else "Already in your download queue."
+            else -> buildList {
+                if (queued > 0) add("$queued added to downloads")
+                if (active > 0) add("$active already in downloads")
+                if (saved > 0) add("$saved already saved in Library")
+            }.joinToString(" · ") + "."
         }
     }
 }
