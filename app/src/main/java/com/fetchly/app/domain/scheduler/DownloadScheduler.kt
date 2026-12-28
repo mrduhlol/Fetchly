@@ -33,11 +33,14 @@ object DownloadScheduler {
         estimatedSizeMb: Int,
         priority: TaskPriority,
     ): ScheduleDecision {
-        val threshold = policy.requireChargingForLargeMb
+        val minBattery = policy.minBatteryPercent.coerceIn(0, 100)
+        val currentBattery = conditions.batteryPercent.coerceIn(0, 100)
+        val threshold = policy.requireChargingForLargeMb?.takeIf { it > 0 }
+        val sizeMb = estimatedSizeMb.coerceAtLeast(0)
         val reason = when {
             policy.wifiOnly && (!conditions.isWifi || conditions.isMetered) -> DeferReason.WIFI_REQUIRED
-            conditions.batteryPercent < policy.minBatteryPercent -> DeferReason.LOW_BATTERY
-            !conditions.isCharging && threshold != null && estimatedSizeMb >= threshold ->
+            currentBattery < minBattery -> DeferReason.LOW_BATTERY
+            !conditions.isCharging && threshold != null && sizeMb >= threshold ->
                 DeferReason.CHARGING_REQUIRED
             priority != TaskPriority.URGENT && policy.isQuietHour(conditions.currentHour24) ->
                 DeferReason.QUIET_HOURS
@@ -49,12 +52,14 @@ object DownloadScheduler {
     private fun SchedulePolicy.isQuietHour(hour: Int): Boolean {
         val start = quietHoursStart ?: return false
         val end = quietHoursEnd ?: return false
+        if (start !in 0..23 || end !in 0..23 || hour !in 0..23 || start == end) return false
         return if (start > end) hour >= start || hour < end else hour in start until end
     }
 
     /** Null means unlimited or idle. Round down to keep the aggregate within the budget. */
     fun computePerTaskBandwidthCapKbps(policy: SchedulePolicy, activeTaskCount: Int): Int? {
         if (activeTaskCount <= 0) return null
-        return policy.maxBandwidthKbps?.div(activeTaskCount)
+        val budget = policy.maxBandwidthKbps?.takeIf { it >= 0 } ?: return null
+        return budget / activeTaskCount
     }
 }

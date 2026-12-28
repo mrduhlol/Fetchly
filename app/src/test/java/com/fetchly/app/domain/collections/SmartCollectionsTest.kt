@@ -34,10 +34,10 @@ class SmartCollectionsTest {
     }
 
     @Test fun resolutionLabels() {
-        for (quality in listOf("4k HDR", "2160p60", "1440P", "3840x2160")) {
+        for (quality in listOf("4k HDR", "2160p60", "1440P", "3840x2160", "2560x1440")) {
             assertTrue(quality, ULTRA_HD_CINEMA in engine.collectionsFor(item.copy(qualityLabel = quality)))
         }
-        for (quality in listOf("", "1080p", "14400", "24K")) {
+        for (quality in listOf("", "1080p", "14400", "24K", "1440x1080", "1440x900", "2160x1080")) {
             assertTrue(quality, ULTRA_HD_CINEMA !in engine.collectionsFor(item.copy(qualityLabel = quality)))
         }
     }
@@ -88,5 +88,14 @@ class SmartCollectionsTest {
             assertEquals(items, engine.fuzzySearch(items, query).map { it.item })
         }
         assertTrue(engine.fuzzySearch(emptyList(), "sun").isEmpty())
+    }
+
+    @Test fun fuzzySearchMatchesUnicodeCodePointsWithoutCrossSurrogateFalsePositives() {
+        // 🎥 is \uD83C\uDFA5 and 🮬 is \uD83E\uDFAC; their outer halves (\uD83C + \uDFAC) form 🎬!
+        val candidate = item.copy(title = "\uD83C\uDFA5 \uD83E\uDFAC")
+        assertTrue(engine.fuzzySearch(listOf(candidate), "\uD83C\uDFAC").isEmpty())
+
+        val actualEmojiMatch = engine.fuzzySearch(listOf(candidate), "\uD83C\uDFA5").single()
+        assertEquals(listOf(0..1), actualEmojiMatch.highlights)
     }
 }

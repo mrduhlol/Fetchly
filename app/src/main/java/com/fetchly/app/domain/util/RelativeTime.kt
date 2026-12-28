@@ -7,7 +7,12 @@ object RelativeTime {
 
     /** "just now", "5 min ago", "3 h ago", "2 d ago", "1 w ago". */
     fun format(thenMs: Long, nowMs: Long = System.currentTimeMillis()): String {
-        val diff = (nowMs - thenMs).coerceAtLeast(0)
+        if (thenMs >= nowMs) return "just now"
+        val diff = if (thenMs < 0L && nowMs > Long.MAX_VALUE + thenMs) {
+            Long.MAX_VALUE
+        } else {
+            nowMs - thenMs
+        }
         return when {
             diff < MINUTE -> "just now"
             diff < HOUR -> "${diff / MINUTE} min ago"

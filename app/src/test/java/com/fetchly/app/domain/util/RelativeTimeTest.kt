@@ -28,4 +28,12 @@ class RelativeTimeTest {
         assertEquals("1 w ago", RelativeTime.format(now - 8 * 86_400_000L, now))
         assertEquals("5 w ago", RelativeTime.format(now - 35 * 86_400_000L, now))
     }
+
+    @Test
+    fun `extreme timestamps compare first and saturate without overflowing to just now`() {
+        val maxWeeks = Long.MAX_VALUE / (7 * 86_400_000L)
+        assertEquals("$maxWeeks w ago", RelativeTime.format(Long.MIN_VALUE, 0L))
+        assertEquals("just now", RelativeTime.format(Long.MAX_VALUE, Long.MIN_VALUE))
+        assertEquals("1 min ago", RelativeTime.format(Long.MIN_VALUE, Long.MIN_VALUE + 60_000L))
+    }
 }

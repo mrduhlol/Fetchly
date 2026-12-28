@@ -80,5 +80,82 @@ class SmartLinkParserTest {
         check("notyoutube.com/watch?v=abc", "Link", LinkIntent.UNKNOWN)
     }
 
+    @Test fun linearSeparatorScanHandlesPathologicalCommaRunsAndOversizedInput() {
+        val pathological = "See https://example.com/stream" + ",;".repeat(25_000) + " now"
+        val result = SmartLinkParser.parse(pathological)
+        assertEquals(listOf("https://example.com/stream"), result.links.map { it.cleanedUrl })
+
+        val joined = SmartLinkParser.parse("https://example.com/1,,,;;HTTP://example.com/2;https://example.com/3")
+        assertEquals(
+            listOf("https://example.com/1", "HTTP://example.com/2", "https://example.com/3"),
+            joined.links.map { it.cleanedUrl },
+        )
+
+        val huge = "https://example.com/keep " + "x".repeat(SmartLinkParser.MAX_INPUT_LENGTH) + " https://example.com/dropped"
+        assertEquals(listOf("https://example.com/keep"), SmartLinkParser.parse(huge).links.map { it.cleanedUrl })
+    }
+
+    @Test fun scopesAmbiguousTrackingKeysToKnownPlatformsWithoutFalseCdnDeduplication() {
+        val cdn = SmartLinkParser.parse(
+            "https://cdn.example.com/video.mp4?s=sigA https://cdn.example.com/video.mp4?s=sigB",
+        )
+        assertEquals(
+            listOf("https://cdn.example.com/video.mp4?s=sigA", "https://cdn.example.com/video.mp4?s=sigB"),
+            cdn.links.map { it.cleanedUrl },
+        )
+        assertEquals(0, cdn.trackingParamsRemoved)
+        assertEquals(0, cdn.duplicatesRemoved)
+
+        val genericApi = SmartLinkParser.parse(
+            "https://api.example.org/download?s=1&ref=main&feature=hd&si=abc&pp=2&utm_source=feed&fbclid=xyz",
+        )
+        assertEquals(
+            "https://api.example.org/download?s=1&ref=main&feature=hd&si=abc&pp=2",
+            genericApi.links.single().cleanedUrl,
+        )
+        assertEquals(2, genericApi.trackingParamsRemoved)
+
+        val social = SmartLinkParser.parse(
+            "https://x.com/u/status/1?s=20&ref=src " +
+                "https://www.tiktok.com/@u/video/2?s=1&pp=2 " +
+                "https://instagram.com/reel/abc/?igsh=9&si=3",
+        )
+        assertEquals(
+            listOf(
+                "https://x.com/u/status/1",
+                "https://www.tiktok.com/@u/video/2",
+                "https://instagram.com/reel/abc/",
+            ),
+            social.links.map { it.cleanedUrl },
+        )
+        assertEquals(6, social.trackingParamsRemoved)
+    }
+
+    @Test fun preservesStandaloneAndQueryTrailingPunctuationWhileTrimmingProseWrappers() {
+        for (standalone in listOf(
+            "https://example.com/watch?title=Hello!",
+            "https://example.com/wiki/What?",
+            "https://example.com/api?fields=a,b,",
+            "https://example.com/token?sig=abc*",
+        )) {
+            assertEquals(standalone, SmartLinkParser.parse(standalone).links.single().cleanedUrl)
+        }
+
+        val prose = SmartLinkParser.parse(
+            "Download https://cdn.example.com/clip.mp4?sig=abc* or " +
+                "https://example.com/search?q='music'. Also 'https://example.com/wrapped' and " +
+                "<https://example.com/exact?v=1!>.",
+        )
+        assertEquals(
+            listOf(
+                "https://cdn.example.com/clip.mp4?sig=abc*",
+                "https://example.com/search?q='music'",
+                "https://example.com/wrapped",
+                "https://example.com/exact?v=1!",
+            ),
+            prose.links.map { it.cleanedUrl },
+        )
+    }
+
     private fun parse(url: String) = SmartLinkParser.parse(url).links.single()
 }

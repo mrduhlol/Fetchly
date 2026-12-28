@@ -34,10 +34,15 @@ object VaultAnalyticsEngine {
     private const val DAY_MILLIS = 86_400_000L
     private const val WINDOW_DAYS = 28
 
+    private fun saturatingAdd(a: Long, b: Long): Long {
+        if (b <= 0L) return a
+        return if (a > Long.MAX_VALUE - b) Long.MAX_VALUE else a + b
+    }
+
     private class Totals(var count: Int = 0, var bytes: Long = 0) {
         fun add(size: Long) {
-            count++
-            bytes += size
+            if (count < Int.MAX_VALUE) count++
+            bytes = saturatingAdd(bytes, size)
         }
     }
 
@@ -66,12 +71,12 @@ object VaultAnalyticsEngine {
             if (record.createdAtMillis > nowMillis) continue
             val size = record.sizeBytes.coerceAtLeast(0)
             total.add(size)
-            duration += record.durationSeconds?.coerceAtLeast(0) ?: 0L
+            duration = saturatingAdd(duration, record.durationSeconds?.coerceAtLeast(0) ?: 0L)
             platforms.record(record.platform, size)
             types.record(record.mediaType, size)
             days.record(record.createdAtMillis.floorDiv(DAY_MILLIS), size)
             if (record.wasDuplicateReused) {
-                saved += size
+                saved = saturatingAdd(saved, size)
             } else if (size > 0) {
                 largest.add(record)
                 largest.sortWith(bySize)

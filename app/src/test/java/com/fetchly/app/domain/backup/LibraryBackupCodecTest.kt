@@ -165,4 +165,101 @@ class LibraryBackupCodecTest {
         val result = LibraryBackupCodec.decode("{not valid json")
         assertTrue(result.isFailure)
     }
+
+    @Test
+    fun decode_rejectsDeeplyNestedStructuresWithoutStackOverflow() {
+        val deepObjects = "{\"a\":".repeat(128) + "1" + "}".repeat(128)
+        val objResult = LibraryBackupCodec.decode(deepObjects)
+        assertTrue(objResult.isFailure)
+        assertTrue(objResult.exceptionOrNull() is IllegalArgumentException)
+
+        val deepArrays = "{\"entries\":" + "[".repeat(128) + "]".repeat(128) + "}"
+        val arrResult = LibraryBackupCodec.decode(deepArrays)
+        assertTrue(arrResult.isFailure)
+        assertTrue(arrResult.exceptionOrNull() is IllegalArgumentException)
+    }
+
+    @Test
+    fun decode_enforcesInputStringAndCollectionSizeBounds() {
+        val oversizedInput = " ".repeat(LibraryBackupCodec.MAX_INPUT_CHARS + 1)
+        val inputResult = LibraryBackupCodec.decode(oversizedInput)
+        assertTrue(inputResult.isFailure)
+        assertTrue(inputResult.exceptionOrNull() is IllegalArgumentException)
+
+        val hugeStringJson = "{\"title\":\"" + "a".repeat(LibraryBackupCodec.MAX_STRING_LENGTH + 1) + "\"}"
+        val strResult = LibraryBackupCodec.decode(hugeStringJson)
+        assertTrue(strResult.isFailure)
+        assertTrue(strResult.exceptionOrNull() is IllegalArgumentException)
+
+        val hugeArrayJson = buildString {
+            append("{\"queuedUrls\":[")
+            repeat(LibraryBackupCodec.MAX_COLLECTION_ELEMENTS + 1) { idx ->
+                if (idx > 0) append(',')
+                append('1')
+            }
+            append("]}")
+        }
+        val arrResult = LibraryBackupCodec.decode(hugeArrayJson)
+        assertTrue(arrResult.isFailure)
+        assertTrue(arrResult.exceptionOrNull() is IllegalArgumentException)
+    }
+
+    @Test
+    fun decode_validatesStrictHexUnicodeEscapesAndSurrogatePairs() {
+        for (badEscape in listOf("\\u+041", "\\u-001", "\\uD83C", "\\uD83C\\u0041", "\\uDFAC")) {
+            val json = "{\"schemaVersion\":1,\"title\":\"$badEscape\"}"
+            val result = LibraryBackupCodec.decode(json)
+            assertTrue("Expected failure for $badEscape", result.isFailure)
+            assertTrue(result.exceptionOrNull() is IllegalArgumentException)
+        }
+
+        val payload = BackupPayload(
+            exportedAtMillis = 42L,
+            entries = emptyList(),
+            savedTemplates = listOf("🎬"),
+            queuedUrls = emptyList()
+        )
+        val encodedWithEscapedSurrogatePair = LibraryBackupCodec.encode(payload)
+            .replace("🎬", "\\uD83C\\uDFAC")
+        val decoded = LibraryBackupCodec.decode(encodedWithEscapedSurrogatePair)
+        assertTrue("Expected valid surrogate pair escape to decode: ${decoded.exceptionOrNull()}", decoded.isSuccess)
+        assertEquals(payload, decoded.getOrThrow())
+    }
+
+    @Test
+    fun decode_rejectsDuplicateObjectKeys() {
+        val valid = LibraryBackupCodec.encode(
+            BackupPayload(
+                exportedAtMillis = 100L,
+                entries = listOf(
+                    BackupEntry(
+                        id = "1",
+                        url = "https://example.com/1",
+                        title = "One",
+                        platform = "YouTube",
+                        mediaType = "VIDEO",
+                        sizeBytes = 10L,
+                        createdAtMillis = 50L
+                    )
+                ),
+                savedTemplates = emptyList(),
+                queuedUrls = emptyList()
+            )
+        )
+        val duplicateRootKey = valid.replaceFirst(
+            "\"schemaVersion\":1",
+            "\"schemaVersion\":1,\"schemaVersion\":1"
+        )
+        val rootResult = LibraryBackupCodec.decode(duplicateRootKey)
+        assertTrue(rootResult.isFailure)
+        assertTrue(rootResult.exceptionOrNull() is IllegalArgumentException)
+
+        val duplicateEntryKey = valid.replaceFirst(
+            "\"id\":\"1\"",
+            "\"id\":\"1\",\"id\":\"2\""
+        )
+        val entryResult = LibraryBackupCodec.decode(duplicateEntryKey)
+        assertTrue(entryResult.isFailure)
+        assertTrue(entryResult.exceptionOrNull() is IllegalArgumentException)
+    }
 }

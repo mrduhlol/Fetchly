@@ -124,4 +124,19 @@ class OptionMatcherTest {
         assertEquals("audio", OptionMatcher.match(listOf(audioM4a), listOf(fresh))?.id)
     }
 
+    @Test fun `audible muxed video never falls back to a silent video stream`() {
+        val audibleMuxed = ref("18", height = 720, vcodec = "avc1", acodec = "mp4a.40.2", ext = "mp4")
+        val silentSameHeight = videoOption(ref("136", height = 720, vcodec = "vp9", acodec = "none", ext = "mp4"))
+        assertNull(OptionMatcher.match(listOf(audibleMuxed), listOf(silentSameHeight)))
+
+        val rotatedAudibleMuxed = videoOption(ref("95", height = 720, vcodec = "vp9", acodec = "opus", ext = "mp4"))
+        assertEquals("v1080", OptionMatcher.match(listOf(audibleMuxed), listOf(silentSameHeight, rotatedAudibleMuxed))?.id)
+    }
+
+    @Test fun `heightless audio stream never falls back to heightless silent video`() {
+        val audioInMp4 = ref("a1", height = null, vcodec = "none", acodec = "mp4a.40.2", ext = "mp4")
+        val heightlessSilentVideo = videoOption(ref("v1", height = null, vcodec = "avc1", acodec = "none", ext = "mp4"))
+        assertNull(OptionMatcher.match(listOf(audioInMp4), listOf(heightlessSilentVideo)))
+    }
+
 }

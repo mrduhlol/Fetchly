@@ -87,4 +87,24 @@ class DownloadSchedulerTest {
         assertNull(cap(-1))
         assertNull(DownloadScheduler.computePerTaskBandwidthCapKbps(SchedulePolicy(), 2))
     }
+
+    @Test fun invalidRangesClampOrDisableCleanlyWithoutDeferringAllDownloads() {
+        val invalidQuietHours = SchedulePolicy(quietHoursStart = -1, quietHoursEnd = 25)
+        for (hour in 0..23) {
+            assertEquals("hour $hour", ALLOW, decision(invalidQuietHours, device.copy(currentHour24 = hour)))
+        }
+        assertEquals(ALLOW, decision(SchedulePolicy(quietHoursStart = 23, quietHoursEnd = 24)))
+
+        assertEquals(ALLOW, decision(SchedulePolicy(minBatteryPercent = 150), device.copy(batteryPercent = 100)))
+        assertEquals(
+            DEFER(DeferReason.LOW_BATTERY),
+            decision(SchedulePolicy(minBatteryPercent = 150), device.copy(batteryPercent = 99)),
+        )
+        assertEquals(ALLOW, decision(SchedulePolicy(minBatteryPercent = -10), device.copy(batteryPercent = -1)))
+
+        assertEquals(ALLOW, decision(SchedulePolicy(requireChargingForLargeMb = 0), size = 0))
+        assertEquals(ALLOW, decision(SchedulePolicy(requireChargingForLargeMb = -5), size = 10))
+
+        assertNull(DownloadScheduler.computePerTaskBandwidthCapKbps(SchedulePolicy(maxBandwidthKbps = -200), 2))
+    }
 }

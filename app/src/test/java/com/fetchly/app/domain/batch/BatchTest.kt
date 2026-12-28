@@ -35,6 +35,30 @@ class BatchTest {
         assertNull(BatchQuality.P720.choose(media.copy(options = listOf(high))))
         assertNull(BatchQuality.AUDIO.choose(media))
     }
+    @Test fun `heightless video consults reliable media height and never bypasses resolution caps`() {
+        val heightless = BatchFixture.option.copy(
+            id = "hls",
+            label = "Video",
+            streams = listOf(BatchFixture.stream.copy(height = null)),
+        )
+        val unknownMedia = BatchFixture.media.copy(height = null, options = listOf(heightless))
+        assertNull(BatchQuality.P720.choose(unknownMedia))
+        assertNull(BatchQuality.P1080.choose(unknownMedia))
+        assertEquals(heightless, BatchQuality.BEST.choose(unknownMedia))
+
+        val uhdMedia = BatchFixture.media.copy(height = 2160, options = listOf(heightless))
+        assertNull(BatchQuality.P720.choose(uhdMedia))
+        assertNull(BatchQuality.P1080.choose(uhdMedia))
+        assertEquals(heightless, BatchQuality.BEST.choose(uhdMedia))
+
+        val hd720Media = BatchFixture.media.copy(height = 720, options = listOf(heightless))
+        assertEquals(heightless, BatchQuality.P720.choose(hd720Media))
+        assertEquals(heightless, BatchQuality.P1080.choose(hd720Media))
+
+        val hd1080Media = BatchFixture.media.copy(height = 1080, options = listOf(heightless))
+        assertNull(BatchQuality.P720.choose(hd1080Media))
+        assertEquals(heightless, BatchQuality.P1080.choose(hd1080Media))
+    }
     @Test fun `file originals work with every batch default`() {
         val file = BatchFixture.option.copy(kind = QualityKind.FILE)
         BatchQuality.entries.forEach { assertEquals(file, it.choose(BatchFixture.media.copy(options = listOf(file)))) }

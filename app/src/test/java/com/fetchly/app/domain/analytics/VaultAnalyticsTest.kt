@@ -98,4 +98,23 @@ class VaultAnalyticsTest {
         assertEquals(DailyActivity(-1, 1, 10), result.dailyActivity[26])
         assertEquals(DailyActivity(0, 0, 0), result.dailyActivity.last())
     }
+
+    @Test
+    fun saturatingAdditionPreventsLongOverflowAcrossTotalsGroupsDaysDurationAndSavedBytes() {
+        val first = item(0, Long.MAX_VALUE, "first").copy(
+            durationSeconds = Long.MAX_VALUE,
+            wasDuplicateReused = true,
+        )
+        val second = item(0, 100L, "second").copy(
+            durationSeconds = 100L,
+            wasDuplicateReused = true,
+        )
+        val result = analyze(first, second)
+        assertEquals(Long.MAX_VALUE, result.totalBytesFetched)
+        assertEquals(Long.MAX_VALUE, result.totalDurationSeconds)
+        assertEquals(Long.MAX_VALUE, result.estimatedBytesSaved)
+        assertEquals(Long.MAX_VALUE, result.platformShares.single().bytes)
+        assertEquals(Long.MAX_VALUE, result.mediaTypeShares.single().bytes)
+        assertEquals(Long.MAX_VALUE, result.dailyActivity.last().bytes)
+    }
 }

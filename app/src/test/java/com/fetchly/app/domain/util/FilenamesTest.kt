@@ -48,6 +48,9 @@ class FilenamesTest {
         assertEquals("Fetchly media", Filenames.sanitize(""))
         assertEquals("Fetchly media", Filenames.sanitize("///"))
         assertEquals("Fetchly media", Filenames.sanitize("   ...   "))
+        assertEquals("Fetchly media", Filenames.sanitize(". . . ."))
+        assertEquals("Fetchly media", Filenames.sanitize(" . . . . . "))
+        assertEquals("My Video", Filenames.sanitize(". . My Video . ."))
     }
 
     @Test

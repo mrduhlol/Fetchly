@@ -24,9 +24,9 @@ object Filenames {
     fun sanitize(title: String): String {
         val cleaned = WHITESPACE
             .replace(ILLEGAL.replace(title, " "), " ")
-            .trim()
-            .trim('.')
-        val stem = clip(cleaned, MAX_STEM_LENGTH, 180).trim().trim('.')
+            .trim { it.isWhitespace() || it == '.' }
+        val stem = clip(cleaned, MAX_STEM_LENGTH, 180)
+            .trim { it.isWhitespace() || it == '.' }
         return stem.ifEmpty { FALLBACK_STEM }
     }
 

@@ -2,7 +2,9 @@ package com.fetchly.app.domain.templates
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class FilenameTemplateEngineTest {
@@ -219,5 +221,102 @@ class FilenameTemplateEngineTest {
         assertFalse(engine.validate("{{title}}.{ext}").isValid)
         assertFalse(engine.validate("{}.{ext}").isValid)
         assertFalse(engine.validate("{my title}.{ext}").isValid)
+    }
+
+    // --- Security, DoS, & Edge-Case Regression Tests ---
+
+    @Test
+    fun `render handles huge repeated dash runs and oversized template expansion without StackOverflowError`() {
+        val manyDashes = "{creator}" + " - ".repeat(10_000) + "{title}.{ext}"
+        val collapsed = engine.render(
+            manyDashes,
+            FilenameMetadata(creator = "Artist", title = "Song", ext = "mp3")
+        )
+        assertEquals("Artist - Song.mp3", collapsed)
+
+        val hugeTemplate = "{title}".repeat(20_000) + ".{ext}"
+        val bounded = engine.render(
+            hugeTemplate,
+            FilenameMetadata(title = "segment", ext = "mp4")
+        )
+        assertTrue(bounded.endsWith(".mp4"))
+        assertTrue(bounded.length <= FilenameTemplateEngine.DEFAULT_MAX_CHARS)
+    }
+
+    @Test
+    fun `resolveCollision preserves extension under tight budgets and terminates safely when exhausted`() {
+        val tightExt = engine.resolveCollision(
+            desiredName = "video.mp4",
+            existingNames = listOf("vide.mp4"),
+            maxChars = 8,
+            maxBytes = 255
+        )
+        assertTrue("Expected extension preserved in '$tightExt'", tightExt.endsWith(".mp4"))
+        assertTrue(tightExt.length <= 8)
+        assertNotEquals("vide.mp4", tightExt)
+
+        val minimalExt = engine.resolveCollision(
+            desiredName = "v.mp4",
+            existingNames = listOf("v.mp4", "2.mp4"),
+            maxChars = 5,
+            maxBytes = 255
+        )
+        assertEquals("3.mp4", minimalExt)
+
+        val noExtTight = engine.resolveCollision(
+            desiredName = "aaaaa",
+            existingNames = listOf("aaaaa"),
+            maxChars = 5,
+            maxBytes = 255
+        )
+        assertTrue(noExtTight.length <= 5)
+        assertNotEquals("aaaaa", noExtTight)
+
+        val exhausted = "0123456789abcdefghijklmnopqrstuvwxyz_".map { it.toString() }.toSet()
+        try {
+            engine.resolveCollision(
+                desiredName = "a",
+                existingNames = exhausted,
+                caseInsensitive = true,
+                maxChars = 1,
+                maxBytes = 1
+            )
+            fail("Expected IllegalStateException when 1-byte collision space is exhausted")
+        } catch (_: IllegalStateException) {
+            // expected safe termination
+        }
+    }
+
+    @Test
+    fun `sanitizeFilename blocks dotted reserved Windows names and post-truncation reserved stems`() {
+        assertEquals("CON_.foo.mp4", engine.sanitizeFilename("CON.foo.mp4"))
+        assertEquals("lpt1_.backup.tar.gz", engine.sanitizeFilename("lpt1.backup.tar.gz"))
+
+        val truncatedConcert = engine.sanitizeFilename("CONCERT.mp4", maxChars = 7, maxBytes = 255)
+        assertTrue(truncatedConcert.length <= 7)
+        assertTrue(truncatedConcert.endsWith(".mp4"))
+        assertNotEquals("CON", truncatedConcert.substringBefore('.').uppercase())
+
+        val truncatedCom = engine.sanitizeFilename("COM123.mp4", maxChars = 8, maxBytes = 255)
+        assertTrue(truncatedCom.length <= 8)
+        assertTrue(truncatedCom.endsWith(".mp4"))
+        assertNotEquals("COM1", truncatedCom.substringBefore('.').uppercase())
+    }
+
+    @Test
+    fun `sanitizeFilename guarantees non-empty ASCII fallback under tiny byte and char budgets`() {
+        val tinyThreeBytes = engine.sanitizeFilename("🎵.mp3", maxBytes = 3)
+        assertTrue(tinyThreeBytes.isNotEmpty())
+        assertTrue(tinyThreeBytes.toByteArray(Charsets.UTF_8).size <= 3)
+        assertEquals("dow", tinyThreeBytes)
+
+        val tinyOneByte = engine.sanitizeFilename("🎵.mp3", maxBytes = 1)
+        assertEquals("d", tinyOneByte)
+
+        val fiveBytesKeepsExt = engine.sanitizeFilename("🎵.mp3", maxBytes = 5)
+        assertEquals("d.mp3", fiveBytesKeepsExt)
+
+        val tinyOneChar = engine.sanitizeFilename("🎵", maxChars = 1, maxBytes = 10)
+        assertEquals("d", tinyOneChar)
     }
 }

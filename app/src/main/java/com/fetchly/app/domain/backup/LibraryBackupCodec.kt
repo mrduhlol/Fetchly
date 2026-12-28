@@ -22,6 +22,11 @@ data class BackupEntry(
 
 object LibraryBackupCodec {
     const val CURRENT_SCHEMA_VERSION = 1
+    const val MAX_INPUT_CHARS = 8 * 1024 * 1024
+    const val MAX_NESTING_DEPTH = 64
+    const val MAX_STRING_LENGTH = 65_536
+    const val MAX_COLLECTION_ELEMENTS = 20_000
+    private const val MAX_TOTAL_ELEMENTS = 100_000
 
     private const val KEY_SCHEMA_VERSION = "schemaVersion"
     private const val KEY_EXPORTED_AT_MILLIS = "exportedAtMillis"
@@ -54,6 +59,11 @@ object LibraryBackupCodec {
     }
 
     fun decode(json: String): Result<BackupPayload> = runCatching {
+        if (json.length > MAX_INPUT_CHARS) {
+            throw IllegalArgumentException(
+                "Backup JSON exceeds maximum allowed size of $MAX_INPUT_CHARS characters"
+            )
+        }
         val root = JsonParser(json).parseRootObject()
 
         val schemaVersion = root.requireInt(KEY_SCHEMA_VERSION)
@@ -243,6 +253,8 @@ object LibraryBackupCodec {
 
     private class JsonParser(private val input: String) {
         private var pos = 0
+        private var depth = 0
+        private var totalElements = 0
 
         fun parseRootObject(): Map<String, Any?> {
             skipWhitespace()
@@ -272,51 +284,80 @@ object LibraryBackupCodec {
         }
 
         private fun parseObject(): Map<String, Any?> {
-            expect('{')
-            val map = LinkedHashMap<String, Any?>()
-            skipWhitespace()
-            if (peek() == '}') {
-                pos++
-                return map
+            if (++depth > MAX_NESTING_DEPTH) {
+                throw IllegalArgumentException("JSON nesting depth exceeds maximum of $MAX_NESTING_DEPTH")
             }
-            while (true) {
+            try {
+                expect('{')
+                val map = LinkedHashMap<String, Any?>()
                 skipWhitespace()
-                val key = parseString()
-                skipWhitespace()
-                expect(':')
-                val value = parseValue()
-                map[key] = value
-                skipWhitespace()
-                when (peek()) {
-                    ',' -> pos++
-                    '}' -> {
-                        pos++
-                        return map
-                    }
-                    else -> throw IllegalArgumentException("Expected ',' or '}' at position $pos")
+                if (peek() == '}') {
+                    pos++
+                    return map
                 }
+                var entryCount = 0
+                while (true) {
+                    if (++entryCount > MAX_COLLECTION_ELEMENTS || ++totalElements > MAX_TOTAL_ELEMENTS) {
+                        throw IllegalArgumentException(
+                            "JSON object exceeds maximum allowed element count of $MAX_COLLECTION_ELEMENTS"
+                        )
+                    }
+                    skipWhitespace()
+                    val key = parseString()
+                    if (map.containsKey(key)) {
+                        throw IllegalArgumentException("Duplicate JSON key '$key' at position $pos")
+                    }
+                    skipWhitespace()
+                    expect(':')
+                    val value = parseValue()
+                    map[key] = value
+                    skipWhitespace()
+                    when (peek()) {
+                        ',' -> pos++
+                        '}' -> {
+                            pos++
+                            return map
+                        }
+                        else -> throw IllegalArgumentException("Expected ',' or '}' at position $pos")
+                    }
+                }
+            } finally {
+                depth--
             }
         }
 
         private fun parseArray(): List<Any?> {
-            expect('[')
-            val list = ArrayList<Any?>()
-            skipWhitespace()
-            if (peek() == ']') {
-                pos++
-                return list
+            if (++depth > MAX_NESTING_DEPTH) {
+                throw IllegalArgumentException("JSON nesting depth exceeds maximum of $MAX_NESTING_DEPTH")
             }
-            while (true) {
-                list.add(parseValue())
+            try {
+                expect('[')
+                val list = ArrayList<Any?>()
                 skipWhitespace()
-                when (peek()) {
-                    ',' -> pos++
-                    ']' -> {
-                        pos++
-                        return list
-                    }
-                    else -> throw IllegalArgumentException("Expected ',' or ']' at position $pos")
+                if (peek() == ']') {
+                    pos++
+                    return list
                 }
+                var elementCount = 0
+                while (true) {
+                    if (++elementCount > MAX_COLLECTION_ELEMENTS || ++totalElements > MAX_TOTAL_ELEMENTS) {
+                        throw IllegalArgumentException(
+                            "JSON array exceeds maximum allowed element count of $MAX_COLLECTION_ELEMENTS"
+                        )
+                    }
+                    list.add(parseValue())
+                    skipWhitespace()
+                    when (peek()) {
+                        ',' -> pos++
+                        ']' -> {
+                            pos++
+                            return list
+                        }
+                        else -> throw IllegalArgumentException("Expected ',' or ']' at position $pos")
+                    }
+                }
+            } finally {
+                depth--
             }
         }
 
@@ -332,23 +373,39 @@ object LibraryBackupCodec {
                             throw IllegalArgumentException("Unterminated escape sequence")
                         }
                         when (val esc = input[pos++]) {
-                            '"' -> sb.append('"')
-                            '\\' -> sb.append('\\')
-                            '/' -> sb.append('/')
-                            'b' -> sb.append('\b')
-                            'f' -> sb.append('\u000C')
-                            'n' -> sb.append('\n')
-                            'r' -> sb.append('\r')
-                            't' -> sb.append('\t')
+                            '"' -> appendCharChecked(sb, '"')
+                            '\\' -> appendCharChecked(sb, '\\')
+                            '/' -> appendCharChecked(sb, '/')
+                            'b' -> appendCharChecked(sb, '\b')
+                            'f' -> appendCharChecked(sb, '\u000C')
+                            'n' -> appendCharChecked(sb, '\n')
+                            'r' -> appendCharChecked(sb, '\r')
+                            't' -> appendCharChecked(sb, '\t')
                             'u' -> {
-                                if (pos + 4 > input.length) {
-                                    throw IllegalArgumentException("Incomplete unicode escape at position $pos")
+                                val code = parseHex4()
+                                val unit = code.toChar()
+                                when {
+                                    unit.isLowSurrogate() -> throw IllegalArgumentException(
+                                        "Unexpected lone low surrogate '\\u${code.toString(16).padStart(4, '0')}' at position ${pos - 4}"
+                                    )
+                                    unit.isHighSurrogate() -> {
+                                        if (pos + 6 > input.length || input[pos] != '\\' || input[pos + 1] != 'u') {
+                                            throw IllegalArgumentException(
+                                                "Unpaired high surrogate '\\u${code.toString(16).padStart(4, '0')}' at position ${pos - 4}"
+                                            )
+                                        }
+                                        pos += 2
+                                        val lowCode = parseHex4()
+                                        val lowUnit = lowCode.toChar()
+                                        if (!lowUnit.isLowSurrogate()) {
+                                            throw IllegalArgumentException(
+                                                "Invalid low surrogate '\\u${lowCode.toString(16).padStart(4, '0')}' at position ${pos - 4}"
+                                            )
+                                        }
+                                        appendSurrogatePairChecked(sb, unit, lowUnit)
+                                    }
+                                    else -> appendCharChecked(sb, unit)
                                 }
-                                val hex = input.substring(pos, pos + 4)
-                                val code = hex.toIntOrNull(16)
-                                    ?: throw IllegalArgumentException("Invalid unicode escape '\\u$hex'")
-                                sb.append(code.toChar())
-                                pos += 4
                             }
                             else -> throw IllegalArgumentException("Invalid escape character '\\$esc' at position ${pos - 1}")
                         }
@@ -356,10 +413,56 @@ object LibraryBackupCodec {
                     ch.code < 0x20 -> {
                         throw IllegalArgumentException("Unescaped control character in string at position ${pos - 1}")
                     }
-                    else -> sb.append(ch)
+                    ch.isLowSurrogate() -> {
+                        throw IllegalArgumentException("Unexpected lone low surrogate in string at position ${pos - 1}")
+                    }
+                    ch.isHighSurrogate() -> {
+                        if (pos >= input.length || !input[pos].isLowSurrogate()) {
+                            throw IllegalArgumentException("Unpaired high surrogate in string at position ${pos - 1}")
+                        }
+                        val low = input[pos++]
+                        appendSurrogatePairChecked(sb, ch, low)
+                    }
+                    else -> appendCharChecked(sb, ch)
                 }
             }
             throw IllegalArgumentException("Unterminated JSON string")
+        }
+
+        private fun parseHex4(): Int {
+            if (pos + 4 > input.length) {
+                throw IllegalArgumentException("Incomplete unicode escape at position $pos")
+            }
+            var value = 0
+            for (i in 0 until 4) {
+                val ch = input[pos + i]
+                val digit = when (ch) {
+                    in '0'..'9' -> ch - '0'
+                    in 'a'..'f' -> ch - 'a' + 10
+                    in 'A'..'F' -> ch - 'A' + 10
+                    else -> throw IllegalArgumentException(
+                        "Invalid unicode escape '\\u${input.substring(pos, pos + 4)}' at position $pos"
+                    )
+                }
+                value = (value shl 4) or digit
+            }
+            pos += 4
+            return value
+        }
+
+        private fun appendCharChecked(sb: StringBuilder, ch: Char) {
+            if (sb.length + 1 > MAX_STRING_LENGTH) {
+                throw IllegalArgumentException("JSON string exceeds maximum length of $MAX_STRING_LENGTH")
+            }
+            sb.append(ch)
+        }
+
+        private fun appendSurrogatePairChecked(sb: StringBuilder, high: Char, low: Char) {
+            if (sb.length + 2 > MAX_STRING_LENGTH) {
+                throw IllegalArgumentException("JSON string exceeds maximum length of $MAX_STRING_LENGTH")
+            }
+            sb.append(high)
+            sb.append(low)
         }
 
         private fun parseNumber(): Number {

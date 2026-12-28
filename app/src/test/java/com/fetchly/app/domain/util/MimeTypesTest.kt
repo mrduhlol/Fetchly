@@ -27,6 +27,15 @@ class MimeTypesTest {
     }
 
     @Test
+    fun `oga and audio mp4 map to audio mime types`() {
+        assertEquals("audio/ogg", MimeTypes.forContainer("oga"))
+        assertEquals("audio/ogg", MimeTypes.forContainer("OGA", audio = true))
+        assertEquals("audio/mp4", MimeTypes.forContainer("mp4", audio = true))
+        assertEquals("audio/mp4", MimeTypes.forContainer("MP4", audio = true))
+        assertEquals("video/mp4", MimeTypes.forContainer("mp4", audio = false))
+    }
+
+    @Test
     fun `media mime detection follows the actual content type`() {
         assertTrue(MimeTypes.isMediaMime("video/mp4"))
         assertTrue(MimeTypes.isMediaMime("audio/mpeg"))

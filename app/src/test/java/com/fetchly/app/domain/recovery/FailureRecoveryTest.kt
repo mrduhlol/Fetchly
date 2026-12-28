@@ -29,4 +29,13 @@ class FailureRecoveryTest {
         assertEquals(FailureKind.MERGE, FailureRecovery.kind("ffmpeg merge failed"))
         assertTrue(FailureRecovery.nextStep("ffmpeg merge failed").contains("another available format"))
     }
+    @Test fun byteCountsAndUrlNumbersDoNotMisclassifyAsHttp429Or404() {
+        assertEquals(FailureKind.UNKNOWN, FailureRecovery.kind("104294 bytes"))
+        assertEquals(FailureKind.NETWORK, FailureRecovery.kind("Incomplete HTTP read after 104294 bytes"))
+        assertEquals(FailureKind.UNKNOWN, FailureRecovery.kind("429 bytes transferred"))
+        assertEquals(FailureKind.UNKNOWN, FailureRecovery.kind("404 bytes remaining"))
+        assertEquals(FailureKind.NETWORK, FailureRecovery.kind("Connection reset on https://example.com/404/clip?id=429"))
+        assertEquals(FailureKind.RATE_LIMIT, FailureRecovery.kind("HTTP/2 429"))
+        assertEquals(FailureKind.REMOVED, FailureRecovery.kind("HTTP Error 404: Not Found"))
+    }
 }
