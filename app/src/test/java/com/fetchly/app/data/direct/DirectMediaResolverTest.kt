@@ -146,43 +146,33 @@ class DirectMediaResolverTest {
 
     @Test
     fun `content disposition sanitizes traversal, handles rfc5987 plus, parameter boundaries, and semicolons`() = runBlocking {
-        enqueue(
-            mime = "video/mp4",
-            bodyBytes = 10,
-            disposition = "attachment; filename*=UTF-8''a+b%20c%2Bd.mp4",
-        )
+        fun enqueueHead(disposition: String) {
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "video/mp4")
+                    .setHeader("Content-Length", "10")
+                    .setHeader("Content-Disposition", disposition),
+            )
+        }
+
+        enqueueHead("attachment; filename*=UTF-8''a+b%20c%2Bd.mp4")
         val plusFile = resolver.resolve(server.url("/1").toString()) as DirectResult.File
         assertEquals("a+b c+d.mp4", plusFile.filename)
 
-        enqueue(
-            mime = "video/mp4",
-            bodyBytes = 10,
-            disposition = "attachment; myfilename=\"wrong.mp4\"; filename=\"part1;part2.mp4\"",
-        )
+        enqueueHead("attachment; myfilename=\"wrong.mp4\"; filename=\"part1;part2.mp4\"")
         val boundaryFile = resolver.resolve(server.url("/2").toString()) as DirectResult.File
         assertEquals("part1;part2.mp4", boundaryFile.filename)
 
-        enqueue(
-            mime = "video/mp4",
-            bodyBytes = 10,
-            disposition = "attachment; filename=\"../../etc/evil.mp4\"",
-        )
+        enqueueHead("attachment; filename=\"../../etc/evil.mp4\"")
         val traversalFile = resolver.resolve(server.url("/3").toString()) as DirectResult.File
         assertEquals("evil.mp4", traversalFile.filename)
 
-        enqueue(
-            mime = "video/mp4",
-            bodyBytes = 10,
-            disposition = "attachment; filename=\"../..\"",
-        )
+        enqueueHead("attachment; filename=\"../..\"")
         val fallbackFile = resolver.resolve(server.url("/fallback.mp4").toString()) as DirectResult.File
         assertEquals("fallback.mp4", fallbackFile.filename)
 
-        enqueue(
-            mime = "video/mp4",
-            bodyBytes = 10,
-            disposition = "attachment; filename*=UTF-8''..%2F..%2Fbad%0D%0A%00clip.mp4",
-        )
+        enqueueHead("attachment; filename*=UTF-8''..%2F..%2Fbad%0D%0A%00clip.mp4")
         val ctrlFile = resolver.resolve(server.url("/4").toString()) as DirectResult.File
         assertEquals("badclip.mp4", ctrlFile.filename)
     }

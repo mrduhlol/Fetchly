@@ -15,12 +15,14 @@ import com.fetchly.app.domain.platform.PlatformDetector
 import com.fetchly.app.domain.util.Filenames
 import com.fetchly.app.domain.util.MimeTypes
 import java.net.URI
+import kotlin.coroutines.ContinuationInterceptor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 
 /**
  * Routing: YouTube and known social hosts go straight to the engine; DIRECT
@@ -78,6 +80,7 @@ class OnDeviceMediaRepository(
      * the shared extraction only when the last waiter leaves.
      */
     private suspend fun extractCoalesced(url: String): String {
+        val callerDispatcher = currentCoroutineContext()[ContinuationInterceptor] ?: Dispatchers.IO
         var startedEntry: InFlightExtraction? = null
         val entry = synchronized(extractionsLock) {
             val existing = extractions[url]?.takeIf { !it.deferred.isCancelled }
@@ -86,7 +89,7 @@ class OnDeviceMediaRepository(
                 existing
             } else {
                 lateinit var created: InFlightExtraction
-                val deferred = extractionScope.async(start = CoroutineStart.LAZY) {
+                val deferred = extractionScope.async(context = callerDispatcher, start = CoroutineStart.LAZY) {
                     try {
                         engine.extract(url)
                     } finally {
