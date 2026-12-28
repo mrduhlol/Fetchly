@@ -12,10 +12,15 @@ import com.fetchly.app.domain.model.QualityKind
 import com.fetchly.app.domain.model.QualityOption
 import com.fetchly.app.domain.model.StreamRef
 import com.fetchly.app.domain.platform.PlatformDetector
+import com.fetchly.app.domain.util.Filenames
 import com.fetchly.app.domain.util.MimeTypes
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CancellationException
-import java.util.concurrent.ConcurrentHashMap
+import java.net.URI
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 
 /**
  * Routing: YouTube and known social hosts go straight to the engine; DIRECT
@@ -30,8 +35,15 @@ class OnDeviceMediaRepository(
     private val engine: LinkExtractor,
 ) : MediaRepository {
 
+    private class InFlightExtraction(
+        val deferred: Deferred<String>,
+        var waiters: Int = 0,
+    )
+
     /** Share only overlapping extraction work; extracted stream URLs can expire. */
-    private val extractions = ConcurrentHashMap<String, CompletableDeferred<String>>()
+    private val extractionsLock = Any()
+    private val extractions = HashMap<String, InFlightExtraction>()
+    private val extractionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override suspend fun analyze(url: String, onStage: (String) -> Unit): ResolveOutcome {
         val platform = PlatformDetector.detect(url)
@@ -60,34 +72,77 @@ class OnDeviceMediaRepository(
         }
     }
 
+    /**
+     * Coalesces concurrent extractions for the same URL without cancellation
+     * contagion: cancelling one caller stops only its own wait, and cancels
+     * the shared extraction only when the last waiter leaves.
+     */
     private suspend fun extractCoalesced(url: String): String {
-        val candidate = CompletableDeferred<String>()
-        val existing = extractions.putIfAbsent(url, candidate)
-        if (existing != null) return existing.await()
-
-        try {
-            val raw = engine.extract(url)
-            candidate.complete(raw)
-            return raw
-        } catch (cancelled: CancellationException) {
-            candidate.cancel(cancelled)
-            throw cancelled
-        } catch (failure: Throwable) {
-            candidate.completeExceptionally(failure)
-            throw failure
+        var startedEntry: InFlightExtraction? = null
+        val entry = synchronized(extractionsLock) {
+            val existing = extractions[url]?.takeIf { !it.deferred.isCancelled }
+            if (existing != null) {
+                existing.waiters++
+                existing
+            } else {
+                lateinit var created: InFlightExtraction
+                val deferred = extractionScope.async(start = CoroutineStart.LAZY) {
+                    try {
+                        engine.extract(url)
+                    } finally {
+                        synchronized(extractionsLock) {
+                            if (extractions[url] === created) {
+                                extractions.remove(url)
+                            }
+                        }
+                    }
+                }
+                created = InFlightExtraction(deferred, waiters = 1)
+                extractions[url] = created
+                startedEntry = created
+                created
+            }
+        }
+        startedEntry?.deferred?.start()
+        return try {
+            entry.deferred.await()
         } finally {
-            extractions.remove(url, candidate)
+            var jobToCancel: Deferred<String>? = null
+            synchronized(extractionsLock) {
+                entry.waiters--
+                if (entry.waiters == 0 && !entry.deferred.isCompleted) {
+                    if (extractions[url] === entry) {
+                        extractions.remove(url)
+                    }
+                    jobToCancel = entry.deferred
+                }
+            }
+            jobToCancel?.cancel()
         }
     }
 
     private fun directInfo(url: String, platform: Platform, file: DirectResult.File): MediaInfo {
-        val namedExt = file.filename?.substringAfterLast('.', "")?.lowercase().orEmpty()
-        val mimeExt = extensionForMime(file.mime)
+        val baseFilename = file.filename
+            ?.substringAfterLast('/')
+            ?.substringAfterLast('\\')
+            ?.trim()
+        val namedExt = baseFilename
+            ?.takeIf { '.' in it }
+            ?.substringAfterLast('.')
+            ?.lowercase()
+            ?.takeIf { SAFE_EXT.matches(it) }
+            .orEmpty()
+        val normalizedMime = file.mime?.substringBefore(';')?.trim()?.lowercase()
+        val mimeExt = extensionForMime(normalizedMime)
+        val namedMatchesMime = namedExt.isNotEmpty() && normalizedMime != null &&
+            MimeTypes.forContainer(namedExt, audio = normalizedMime.startsWith("audio/")) == normalizedMime
         val ext = when {
-            MimeTypes.forContainer(namedExt) != "application/octet-stream" -> namedExt
+            namedMatchesMime -> namedExt
             mimeExt.isNotEmpty() -> mimeExt
-            else -> namedExt
+            namedExt.isNotEmpty() -> namedExt
+            else -> ""
         }
+        val protocol = schemeProtocol(file.url) ?: schemeProtocol(url) ?: "https"
         val stream = StreamRef(
             formatId = "direct",
             url = file.url,
@@ -97,17 +152,25 @@ class OnDeviceMediaRepository(
             height = null,
             abr = null,
             sizeBytes = file.sizeBytes,
-            protocol = "https",
+            protocol = protocol,
         )
+        val rawStem = baseFilename
+            ?.let { name -> if ('.' in name) name.substringBeforeLast('.') else name }
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        val title = rawStem?.let { stem ->
+            val sanitized = Filenames.sanitize(stem)
+            if (sanitized == Filenames.FALLBACK_STEM && stem != Filenames.FALLBACK_STEM) null else sanitized
+        } ?: "Direct file"
+        val type = mediaTypeFor(normalizedMime, ext)
         return MediaInfo(
             sourceUrl = url,
             platform = platform,
-            title = file.filename?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }
-                ?: "Direct file",
+            title = title,
             uploader = null,
             durationSeconds = null,
-            thumbnailUrl = file.url.takeIf { mediaTypeFor(file.mime, ext) == MediaType.IMAGE },
-            mediaType = mediaTypeFor(file.mime, ext),
+            thumbnailUrl = file.url.takeIf { type == MediaType.IMAGE },
+            mediaType = type,
             options = listOf(
                 QualityOption(
                     id = "file",
@@ -121,6 +184,11 @@ class OnDeviceMediaRepository(
             ),
         )
     }
+
+    private fun schemeProtocol(rawUrl: String): String? =
+        runCatching { URI(rawUrl).scheme?.lowercase() }
+            .getOrNull()
+            ?.takeIf { it == "http" || it == "https" }
 
     private fun mediaTypeFor(mime: String?, ext: String): MediaType = when {
         mime?.startsWith("video/") == true -> MediaType.VIDEO
@@ -153,5 +221,6 @@ class OnDeviceMediaRepository(
     private companion object {
         val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "gif", "webp")
         val AUDIO_EXTS = setOf("mp3", "m4a", "aac", "ogg", "opus", "wav", "flac")
+        val SAFE_EXT = Regex("[a-z0-9]{1,10}")
     }
 }

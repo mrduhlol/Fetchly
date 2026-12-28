@@ -5,9 +5,12 @@ import com.fetchly.app.data.direct.DirectResult
 import com.fetchly.app.data.engine.LinkExtractor
 import com.fetchly.app.domain.model.MediaType
 import com.fetchly.app.domain.model.QualityKind
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -26,12 +29,18 @@ class OnDeviceMediaRepositoryTest {
         private val json: String,
         private val entered: CompletableDeferred<Unit>? = null,
         private val release: CompletableDeferred<Unit>? = null,
+        private val cancelled: CompletableDeferred<Unit>? = null,
     ) : LinkExtractor {
         var calls = 0
         override suspend fun extract(url: String): String {
             calls++
             entered?.complete(Unit)
-            release?.await()
+            try {
+                release?.await()
+            } catch (exc: CancellationException) {
+                cancelled?.complete(Unit)
+                throw exc
+            }
             return json
         }
     }
@@ -90,6 +99,7 @@ class OnDeviceMediaRepositoryTest {
         assertEquals(QualityKind.FILE, option.kind)
         assertEquals("mp4", option.container)
         assertEquals("https://cdn.invalid/clip.mp4", option.streams.single().url)
+        assertEquals("https", option.streams.single().protocol)
         assertEquals(1234L, option.sizeBytes)
     }
 
@@ -134,12 +144,72 @@ class OnDeviceMediaRepositoryTest {
         assertTrue(second.await() is ResolveOutcome.Success)
         assertEquals(1, engine.calls)
     }
+
+    @Test
+    fun `cancelling first caller does not abort second caller awaiting the same URL`() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val secondEntered = CompletableDeferred<Unit>()
+        val engine = FakeEngine(engineOk, entered, release)
+        val repository = OnDeviceMediaRepository(FakeProbe(DirectResult.NotDirect), engine)
+
+        val first = async { repository.analyze("https://www.youtube.com/watch?v=shared123") }
+        entered.await()
+        val second = async {
+            repository.analyze("https://www.youtube.com/watch?v=shared123") {
+                secondEntered.complete(Unit)
+            }
+        }
+        secondEntered.await()
+        yield()
+        first.cancelAndJoin()
+        release.complete(Unit)
+
+        assertTrue(second.await() is ResolveOutcome.Success)
+        assertEquals(1, engine.calls)
+    }
+
+    @Test
+    fun `cancelling the sole caller cancels the underlying extraction`() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        val engine = FakeEngine(engineOk, entered, release, cancelled)
+        val repository = OnDeviceMediaRepository(FakeProbe(DirectResult.NotDirect), engine)
+
+        val sole = async { repository.analyze("https://www.youtube.com/watch?v=sole123") }
+        entered.await()
+        sole.cancelAndJoin()
+        cancelled.await()
+        assertEquals(1, engine.calls)
+    }
+
     @Test
     fun `media endpoint extension does not override its real container`() = runBlocking {
         val probe = FakeProbe(DirectResult.File("https://cdn.invalid/download.php", "video/mp4", 123L, "download.php"))
         val repository = OnDeviceMediaRepository(probe, FakeEngine(engineOk))
         val result = repository.analyze("https://cdn.invalid/download.php") as ResolveOutcome.Success
         assertEquals("mp4", result.info.options.single().container)
+    }
+
+    @Test
+    fun `direct info prefers media mime ext over mismatched container ext, derives protocol, and sanitizes title`() = runBlocking {
+        val probe = FakeProbe(
+            DirectResult.File(
+                url = "http://cdn.invalid/archive.zip",
+                mime = "video/mp4",
+                sizeBytes = 4096L,
+                filename = "../../bad:title*?.zip",
+            )
+        )
+        val repository = OnDeviceMediaRepository(probe, FakeEngine(engineOk))
+        val result = repository.analyze("http://cdn.invalid/archive.zip") as ResolveOutcome.Success
+        val option = result.info.options.single()
+
+        assertEquals("mp4", option.container)
+        assertEquals("mp4", option.streams.single().ext)
+        assertEquals("http", option.streams.single().protocol)
+        assertEquals("bad title", result.info.title)
     }
 
     @Test
@@ -162,5 +232,4 @@ class OnDeviceMediaRepositoryTest {
         val result = repository.analyze(url) as ResolveOutcome.Success
         assertEquals("avif", result.info.options.single().container)
     }
-
 }

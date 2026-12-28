@@ -296,6 +296,59 @@ class YtDlpMapperTest {
     }
 
     @Test
+    fun `X bulk zip caps entries at 50 and prefers video over image in the same entry`() {
+        val video = fmt("hd", vcodec = "avc1", acodec = "aac", height = 720, filesize = 1200)
+        val poster = fmt("poster", ext = "jpg", filesize = 5000)
+        val entryWithBoth = "{\"formats\":[$poster,$video]}"
+        val entries = List(60) { entryWithBoth }.joinToString(",")
+        val json = ok(video).dropLast(1) + ",\"entries\":[$entries]}"
+        val info = (YtDlpMapper.map(json, "https://x.com/person/status/123", Platform.TWITTER) as MapResult.Ok).info
+        val zip = info.options.first { it.id == "bulk-zip" }
+        assertEquals(50, zip.streams.size)
+        assertTrue(zip.streams.all { it.formatId.endsWith("::hd") })
+        assertEquals(50, info.items.size)
+    }
+
+    @Test
+    fun `non-positive filesize and height are ignored instead of emitting zero size or 0p`() {
+        val info = mapped(
+            ok(
+                fmt("bad", vcodec = "avc1", acodec = "aac", height = 0, filesize = 0, approx = -5),
+            )
+        )
+        val option = info.options.first { it.kind == QualityKind.VIDEO }
+        assertEquals("video", option.id)
+        assertEquals("Video", option.label)
+        assertNull(option.sizeBytes)
+        assertNull(option.streams.single().height)
+    }
+
+    @Test
+    fun `confirmed muxed audio ranks above unknown acodec at the same height`() {
+        val info = mapped(
+            ok(
+                fmt("unknown-audio", vcodec = "avc1", acodec = "unknown", height = 720, filesize = 90_000_000),
+                fmt("confirmed-muxed", vcodec = "avc1", acodec = "aac", height = 720, filesize = 10_000_000),
+            )
+        )
+        val option = info.options.first { it.id == "v720" }
+        assertEquals(listOf("confirmed-muxed"), option.streams.map { it.formatId })
+        assertFalse(option.needsMerge)
+    }
+
+    @Test
+    fun `multiple distinct audio languages append language suffix to audio labels`() {
+        val en = fmt("en", ext = "m4a", acodec = "mp4a", abr = 128.0)
+            .dropLast(1) + ",\"language\":\"en\",\"language_preference\":10}"
+        val hi = fmt("hi", ext = "m4a", acodec = "mp4a", abr = 128.0)
+            .dropLast(1) + ",\"language\":\"hi\",\"language_preference\":0}"
+        val info = mapped(ok(fmt("v", vcodec = "avc1", height = 720), en, hi))
+        val audioLabels = info.options.filter { it.kind == QualityKind.AUDIO }.map { it.label }
+        assertTrue("128 kb/s · en" in audioLabels)
+        assertTrue("128 kb/s · hi" in audioLabels)
+    }
+
+    @Test
     fun `unranked unknown HLS audio does not hide sizes of known original audio`() {
         val video = fmt("v", vcodec = "avc1", height = 1080, filesize = 9000000)
         val unknown = fmt("hls", ext = "mp4", acodec = "unknown")

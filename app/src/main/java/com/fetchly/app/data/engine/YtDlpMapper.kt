@@ -18,7 +18,8 @@ sealed interface MapResult {
  * [MediaInfo]. The pairing rules here are the spec of record:
  *
  * - Keep one preferred stream per real output container at each height.
- *   Muxed streams rank first, then avc1 > vp9 > av01; preserve alternatives.
+ *   Confirmed muxed streams rank first, then unknown audio, then split;
+ *   within that avc1 > vp9 > av01; preserve alternatives.
  * - Best audio: mp4a/aac > opus > vorbis > other, then higher abr. Keep one
  *   standalone audio choice per available container.
  * - Pair confirmed video-only/unknown-audio streams with known audio when
@@ -31,6 +32,7 @@ sealed interface MapResult {
  */
 object YtDlpMapper {
 
+    private const val MAX_ENTRIES = 50
     private val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "webp", "gif")
     private val AUDIO_EXTS = setOf("mp3", "m4a", "aac", "ogg", "opus", "wav", "flac")
 
@@ -42,9 +44,17 @@ object YtDlpMapper {
                 root.str("error") ?: "yt-dlp reported a failure without a message."
             )
         }
+        return mapObject(root, sourceUrl, platform, includeItems = true)
+    }
 
+    private fun mapObject(
+        root: JSONObject,
+        sourceUrl: String,
+        platform: Platform,
+        includeItems: Boolean,
+    ): MapResult {
         val formats = readFormats(root)
-        val videos = formats.filter { it.vcodec != "none" && it.height != null }
+        val videos = formats.filter { it.vcodec != "none" && (it.height ?: 0) > 0 }
         val audios = formats.filter { it.acodec != "none" && it.vcodec == "none" }
         val isYoutubeMusic = runCatching {
             java.net.URI(sourceUrl).host.equals("music.youtube.com", ignoreCase = true)
@@ -56,18 +66,18 @@ object YtDlpMapper {
             ?: formats.filter { it.acodec != "none" && it.acodec != "unknown" }.sortedWith(AUDIO_RANK).firstOrNull()
 
         val options = mutableListOf<QualityOption>()
-        if (platform == Platform.TWITTER) {
+        if (includeItems && platform == Platform.TWITTER) {
             val entries = root.optJSONArray("entries")
             if (entries != null && entries.length() > 1) {
-                val chosen = (0 until entries.length()).mapNotNull { index ->
+                val chosen = (0 until minOf(entries.length(), MAX_ENTRIES)).mapNotNull { index ->
                     val entry = entries.optJSONObject(index) ?: return@mapNotNull null
                     val entryFormats = readFormats(entry)
-                    val image = entryFormats.filter { it.ext in IMAGE_EXTS && it.vcodec == "none" && it.acodec == "none" }
-                        .sortedWith(compareByDescending<StreamRef> { it.sizeBytes ?: 0L }).firstOrNull()
                     val video = entryFormats.filter { it.vcodec != "none" }
                         .sortedWith(VIDEO_RANK).firstOrNull()
-                    image?.copy(formatId = "direct")
-                        ?: video?.let { it.copy(formatId = "x-entry-${index + 1}::${it.formatId}") }
+                    val image = entryFormats.filter { it.ext in IMAGE_EXTS && it.vcodec == "none" && it.acodec == "none" }
+                        .sortedWith(compareByDescending<StreamRef> { it.sizeBytes ?: 0L }).firstOrNull()
+                    video?.let { it.copy(formatId = "x-entry-${index + 1}::${it.formatId}") }
+                        ?: image?.copy(formatId = "direct")
                 }
                 if (chosen.size > 1) {
                     val size = chosen.mapNotNull { it.sizeBytes }.takeIf { it.size == chosen.size }?.sum()
@@ -86,7 +96,7 @@ object YtDlpMapper {
         var degradedType: MediaType? = null
         if (!isYoutubeMusic && videos.isEmpty()) {
             val fallbackVideos = videoOptions(
-                formats.filter { it.vcodec != "none" && it.height == null },
+                formats.filter { it.vcodec != "none" && (it.height ?: 0) <= 0 },
                 bestAudio, "video", "Video",
             )
             when {
@@ -111,13 +121,16 @@ object YtDlpMapper {
         if (bestAudio != null && (isYoutubeMusic || platform != Platform.PINTEREST) &&
             (isYoutubeMusic || videos.isNotEmpty() || !hasDegradedFile)) {
             val duration = root.intOrNull("duration")?.takeIf { it > 0 }
-            val audioTracks = (audios.sortedWith(AUDIO_RANK).distinctBy { it.language }
-                .ifEmpty { listOf(bestAudio) })
+            val audioTracks = audios.sortedWith(AUDIO_RANK)
+                .distinctBy { it.language?.lowercase() }
+                .ifEmpty { listOf(bestAudio) }
+            val multiLanguage = audioTracks.mapNotNull { it.language?.lowercase() }.distinct().size > 1
             audioTracks.forEachIndexed { index, audio ->
+                val langSuffix = if (multiLanguage) audio.language?.let { " · $it" }.orEmpty() else ""
                 for (kbps in listOf(96, 128, 256, 320)) {
                     options += QualityOption(
                         id = "audio-mp3-$kbps" + if (index == 0) "" else "-$index",
-                        label = "$kbps kb/s", kind = QualityKind.AUDIO,
+                        label = "$kbps kb/s$langSuffix", kind = QualityKind.AUDIO,
                         container = "mp3", streams = listOf(audio), needsMerge = true,
                         sizeBytes = duration?.let { kbps * 1000L / 8 * it },
                     )
@@ -135,6 +148,35 @@ object YtDlpMapper {
             else -> MediaType.VIDEO
         }
 
+        val items = if (!includeItems) emptyList() else root.optJSONArray("entries")?.let { entries ->
+            (0 until minOf(entries.length(), MAX_ENTRIES)).mapNotNull { index ->
+                val entry = entries.optJSONObject(index) ?: return@mapNotNull null
+                val child = (mapObject(entry, sourceUrl, platform, includeItems = false) as? MapResult.Ok)?.info
+                    ?: return@mapNotNull null
+                if (child.mediaType == MediaType.IMAGE) {
+                    val stream = child.options.firstOrNull()?.streams?.firstOrNull()
+                        ?: return@mapNotNull null
+                    child.copy(
+                        sourceUrl = stream.url,
+                        platform = Platform.DIRECT,
+                        title = "${root.str("title") ?: "Post"} · ${index + 1}",
+                        thumbnailUrl = child.thumbnailUrl ?: stream.url,
+                    )
+                } else {
+                    child.copy(
+                        title = "${child.title} · ${index + 1}",
+                        options = child.options.map { option ->
+                            option.copy(
+                                streams = option.streams.map { stream ->
+                                    stream.copy(formatId = "x-entry-${index + 1}::${stream.formatId}")
+                                }
+                            )
+                        },
+                    )
+                }
+            }
+        }.orEmpty()
+
         return MapResult.Ok(
             MediaInfo(
                 sourceUrl = sourceUrl,
@@ -145,26 +187,9 @@ object YtDlpMapper {
                 thumbnailUrl = root.str("thumbnail"),
                 mediaType = mediaType,
                 options = options,
-                width = root.intOrNull("width"),
-                height = root.intOrNull("height"),
-                items = root.optJSONArray("entries")?.let { entries ->
-                    (0 until minOf(entries.length(), 50)).mapNotNull { index ->
-                        val entry = entries.optJSONObject(index) ?: return@mapNotNull null
-                        entry.put("ok", true)
-                        val child = (map(entry.toString(), sourceUrl, platform) as? MapResult.Ok)?.info
-                            ?: return@mapNotNull null
-                        if (child.mediaType == MediaType.IMAGE) {
-                            val stream = child.options.firstOrNull()?.streams?.firstOrNull()
-                                ?: return@mapNotNull null
-                            child.copy(sourceUrl = stream.url, platform = Platform.DIRECT,
-                                title = "${root.str("title") ?: "Post"} · ${index + 1}",
-                                thumbnailUrl = child.thumbnailUrl ?: stream.url)
-                        } else child.copy(title = "${child.title} · ${index + 1}",
-                            options = child.options.map { option -> option.copy(
-                                streams = option.streams.map { stream -> stream.copy(
-                                    formatId = "x-entry-${index + 1}::${stream.formatId}") }) })
-                    }
-                }.orEmpty(),
+                width = root.intOrNull("width")?.takeIf { it > 0 },
+                height = root.intOrNull("height")?.takeIf { it > 0 },
+                items = items,
             )
         )
     }
@@ -247,7 +272,13 @@ object YtDlpMapper {
         return total
     }
 
-    private val VIDEO_RANK = compareByDescending<StreamRef> { it.acodec != "none" }
+    private fun audioPresenceRank(acodec: String): Int = when (acodec) {
+        "none" -> 2
+        "unknown" -> 1
+        else -> 0 // confirmed muxed audio
+    }
+
+    private val VIDEO_RANK = compareBy<StreamRef> { audioPresenceRank(it.acodec) }
         .thenBy { videoCodecRank(it.vcodec) }
         .thenByDescending { it.sizeBytes ?: 0L }
 
@@ -280,19 +311,21 @@ object YtDlpMapper {
             val url = f.str("url") ?: continue
             val ext = f.str("ext")?.lowercase() ?: continue
             if (ext == "mhtml") continue // storyboards are not media
+            val exactSize = f.longOrNull("filesize")
+            val approxSize = f.longOrNull("filesize_approx")
             out += StreamRef(
                 formatId = f.str("id").orEmpty(),
                 url = url,
                 ext = ext,
                 vcodec = f.str("vcodec")?.lowercase() ?: "none",
                 acodec = f.str("acodec")?.lowercase() ?: "none",
-                height = f.intOrNull("height"),
-                abr = f.doubleOrNull("abr")?.toInt(),
-                sizeBytes = f.longOrNull("filesize") ?: f.longOrNull("filesize_approx"),
+                height = f.intOrNull("height")?.takeIf { it > 0 },
+                abr = f.doubleOrNull("abr")?.takeIf { it.isFinite() && it > 0 }?.toInt(),
+                sizeBytes = exactSize ?: approxSize,
                 protocol = f.str("protocol"),
                 language = f.str("language"),
                 languagePreference = f.intOrNull("language_preference"),
-                sizeIsEstimate = f.longOrNull("filesize") == null && f.longOrNull("filesize_approx") != null,
+                sizeIsEstimate = exactSize == null && approxSize != null,
             )
         }
         return out
@@ -312,5 +345,6 @@ object YtDlpMapper {
         (opt(key) as? Number)?.toDouble()
 
     private fun JSONObject.longOrNull(key: String): Long? =
-        (opt(key) as? Number)?.toLong() ?: str(key)?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }?.toLong()
+        (opt(key) as? Number)?.toLong()?.takeIf { it > 0 }
+            ?: str(key)?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }?.toLong()?.takeIf { it > 0 }
 }

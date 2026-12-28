@@ -1,5 +1,12 @@
 package com.fetchly.app.data.direct
 
+import java.net.UnknownHostException
+import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.SSLHandshakeException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -7,6 +14,8 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -57,6 +66,19 @@ class DirectMediaResolverTest {
     }
 
     @Test
+    fun `redirect returns final url and derives filename from redirected path`() = runBlocking {
+        val finalUrl = server.url("/cdn/final-movie.mp4").toString()
+        server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", finalUrl))
+        enqueue(mime = "video/mp4", bodyBytes = 2048)
+
+        val file = resolver.resolve(server.url("/share/short").toString()) as DirectResult.File
+
+        assertEquals(finalUrl, file.url)
+        assertEquals("final-movie.mp4", file.filename)
+        assertEquals(2048L, file.sizeBytes)
+    }
+
+    @Test
     fun `head 405 falls back to a ranged get and reads the content range total`() = runBlocking {
         enqueue(code = 405)
         enqueue(code = 206, mime = "video/webm", bodyBytes = 1, contentRange = "bytes 0-0/9999")
@@ -68,6 +90,21 @@ class DirectMediaResolverTest {
         assertEquals(9999L, file.sizeBytes)
         assertEquals("HEAD", server.takeRequest().method)
         assertEquals("bytes=0-0", server.takeRequest().headers["Range"])
+    }
+
+    @Test
+    fun `partial response with wildcard or zero total does not report slice length`() = runBlocking {
+        enqueue(code = 405)
+        enqueue(code = 206, mime = "video/mp4", bodyBytes = 1, contentRange = "bytes 0-0/*")
+
+        val wildcard = resolver.resolve(server.url("/a.mp4").toString()) as DirectResult.File
+        assertNull(wildcard.sizeBytes)
+
+        enqueue(code = 405)
+        enqueue(code = 206, mime = "video/mp4", bodyBytes = 1, contentRange = "bytes 0-0/0")
+
+        val zero = resolver.resolve(server.url("/b.mp4").toString()) as DirectResult.File
+        assertNull(zero.sizeBytes)
     }
 
     @Test
@@ -105,6 +142,108 @@ class DirectMediaResolverTest {
         val file = resolver.resolve(server.url("/download?id=42").toString()) as DirectResult.File
 
         assertEquals("My Video.mp4", file.filename)
+    }
+
+    @Test
+    fun `content disposition sanitizes traversal, handles rfc5987 plus, parameter boundaries, and semicolons`() = runBlocking {
+        enqueue(
+            mime = "video/mp4",
+            bodyBytes = 10,
+            disposition = "attachment; filename*=UTF-8''a+b%20c%2Bd.mp4",
+        )
+        val plusFile = resolver.resolve(server.url("/1").toString()) as DirectResult.File
+        assertEquals("a+b c+d.mp4", plusFile.filename)
+
+        enqueue(
+            mime = "video/mp4",
+            bodyBytes = 10,
+            disposition = "attachment; myfilename=\"wrong.mp4\"; filename=\"part1;part2.mp4\"",
+        )
+        val boundaryFile = resolver.resolve(server.url("/2").toString()) as DirectResult.File
+        assertEquals("part1;part2.mp4", boundaryFile.filename)
+
+        enqueue(
+            mime = "video/mp4",
+            bodyBytes = 10,
+            disposition = "attachment; filename=\"../../etc/evil.mp4\"",
+        )
+        val traversalFile = resolver.resolve(server.url("/3").toString()) as DirectResult.File
+        assertEquals("evil.mp4", traversalFile.filename)
+
+        enqueue(
+            mime = "video/mp4",
+            bodyBytes = 10,
+            disposition = "attachment; filename=\"../..\"",
+        )
+        val fallbackFile = resolver.resolve(server.url("/fallback.mp4").toString()) as DirectResult.File
+        assertEquals("fallback.mp4", fallbackFile.filename)
+
+        enqueue(
+            mime = "video/mp4",
+            bodyBytes = 10,
+            disposition = "attachment; filename*=UTF-8''..%2F..%2Fbad%0D%0A%00clip.mp4",
+        )
+        val ctrlFile = resolver.resolve(server.url("/4").toString()) as DirectResult.File
+        assertEquals("badclip.mp4", ctrlFile.filename)
+    }
+
+    @Test
+    fun `head dns or ssl failure does not fire a fallback ranged get`() = runBlocking {
+        val dnsAttempts = AtomicInteger(0)
+        val dnsFailClient = OkHttpClient.Builder()
+            .addInterceptor {
+                dnsAttempts.incrementAndGet()
+                throw UnknownHostException("blocked")
+            }
+            .build()
+        assertEquals(
+            DirectResult.NotDirect,
+            DirectMediaResolver(dnsFailClient).resolve("https://example.invalid/a.mp4"),
+        )
+        assertEquals(1, dnsAttempts.get())
+
+        val sslAttempts = AtomicInteger(0)
+        val sslFailClient = OkHttpClient.Builder()
+            .addInterceptor {
+                sslAttempts.incrementAndGet()
+                throw SSLHandshakeException("bad cert")
+            }
+            .build()
+        assertEquals(
+            DirectResult.NotDirect,
+            DirectMediaResolver(sslFailClient).resolve("https://example.invalid/b.mp4"),
+        )
+        assertEquals(1, sslAttempts.get())
+    }
+
+    @Test
+    fun `cancelling coroutine cancels the in-flight okhttp call`() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val slowProbe = DirectMediaResolver(
+            OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    entered.complete(Unit)
+                    chain.proceed(chain.request())
+                }
+                .build(),
+            timeoutMillis = 10_000,
+        )
+        var sawCancellation = false
+        val startedAt = System.nanoTime()
+        val job = launch {
+            try {
+                slowProbe.resolve(server.url("/stall").toString())
+            } catch (cancelled: CancellationException) {
+                sawCancellation = true
+                throw cancelled
+            }
+        }
+        entered.await()
+        job.cancelAndJoin()
+        val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
+        assertTrue(sawCancellation)
+        assertTrue("Expected prompt cancellation, took ${elapsedMs}ms", elapsedMs < 3_000)
     }
 
     @Test

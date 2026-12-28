@@ -1,11 +1,12 @@
 package com.fetchly.app.data.net.preflight
 
-import com.fetchly.app.data.net.isPrivateAddress
+import com.fetchly.app.data.net.PublicOnlyDns
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.InetAddress
-import java.net.URL
-import java.util.concurrent.ConcurrentHashMap
+import java.util.LinkedHashMap
+import java.util.concurrent.TimeUnit
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
 
 data class PreflightResult(
     val finalUrl: String,
@@ -32,23 +33,40 @@ fun interface PreflightTransport {
 }
 
 class LinkPreflightProbe(
-    private val transport: PreflightTransport = HttpPreflightTransport,
+    private val transport: PreflightTransport = OkHttpPreflightTransport(),
     private val ttlMs: Long = 300_000L,
+    private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     private data class Entry(val result: PreflightResult, val storedAt: Long)
-    private val cache = ConcurrentHashMap<String, Entry>()
+
+    private val cacheLock = Any()
+    private val cache = object : LinkedHashMap<String, Entry>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?): Boolean =
+            size > maxEntries
+    }
 
     init {
         require(ttlMs >= 0)
+        require(maxEntries > 0)
     }
 
     /** Blocking. HTTP errors are returned uncached and transport exceptions propagate. */
     fun probe(url: String): PreflightResult {
         val start = clock()
-        cache[url]?.let {
-            if (start - it.storedAt in 0L until ttlMs) return it.result.copy(cached = true)
-            cache.remove(url, it)
+        if (ttlMs > 0) {
+            val cachedResult = synchronized(cacheLock) {
+                val entry = cache[url]
+                when {
+                    entry == null -> null
+                    start - entry.storedAt in 0L until ttlMs -> entry.result.copy(cached = true)
+                    else -> {
+                        cache.remove(url)
+                        null
+                    }
+                }
+            }
+            if (cachedResult != null) return cachedResult
         }
         val headers = mapOf("Accept-Encoding" to "identity")
         val head = transport.execute(url, "HEAD", headers)
@@ -76,56 +94,105 @@ class LinkPreflightProbe(
             cached = false,
         )
         if (ttlMs > 0 && response.statusCode in 200..299) {
-            cache.forEach { (key, entry) ->
-                if (end - entry.storedAt >= ttlMs) cache.remove(key, entry)
+            synchronized(cacheLock) {
+                val iterator = cache.entries.iterator()
+                while (iterator.hasNext()) {
+                    val entry = iterator.next().value
+                    if (end - entry.storedAt !in 0L until ttlMs) {
+                        iterator.remove()
+                    }
+                }
+                cache[url] = Entry(result, end)
             }
-            cache[url] = Entry(result, end)
         }
         return result
     }
 
     fun invalidate(url: String) {
-        cache.remove(url)
+        synchronized(cacheLock) {
+            cache.remove(url)
+        }
     }
 
-    fun clear() = cache.clear()
+    fun clear() {
+        synchronized(cacheLock) {
+            cache.clear()
+        }
+    }
 
-    private companion object {
-        val CONTENT_RANGE = Regex("""bytes +[0-9]+-[0-9]+/([0-9]+)""", RegexOption.IGNORE_CASE)
-        val STRONG_ETAG = Regex("\"[^\u0000-\u0020\"\u007f]*\"")
+    companion object {
+        const val DEFAULT_MAX_ENTRIES = 64
+        private val CONTENT_RANGE = Regex("""bytes +[0-9]+-[0-9]+/([0-9]+)""", RegexOption.IGNORE_CASE)
+        private val STRONG_ETAG = Regex("\"[^\u0000-\u0020\"\u007f]*\"")
     }
 }
 
-private object HttpPreflightTransport : PreflightTransport {
+/**
+ * OkHttp-backed preflight transport pinned to [PublicOnlyDns] so DNS validation
+ * and socket connection share the exact same resolved address (no TOCTOU rebinding).
+ */
+internal class OkHttpPreflightTransport(
+    client: OkHttpClient = defaultClient(),
+) : PreflightTransport {
+
+    private val effectiveClient: OkHttpClient = client.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
+
     override fun execute(url: String, method: String, headers: Map<String, String>): PreflightResponse {
-        var target = URL(url)
-        repeat(6) {
-            require(target.protocol == "https" || target.protocol == "http")
-            require(target.host.isNotBlank())
-            if (InetAddress.getAllByName(target.host).any(::isPrivateAddress)) {
-                throw IOException("Private address blocked")
+        var currentUrl = url.toHttpUrlOrNull()
+            ?: throw IOException("Unsupported or invalid preflight URL")
+        val callTimeoutMs = if (effectiveClient.callTimeoutMillis > 0) {
+            effectiveClient.callTimeoutMillis.toLong()
+        } else {
+            DEFAULT_CALL_TIMEOUT_MS
+        }
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(callTimeoutMs)
+
+        repeat(MAX_REDIRECTS + 1) {
+            if (System.nanoTime() >= deadline) {
+                throw IOException("Preflight request timed out")
             }
-            val connection = target.openConnection() as HttpURLConnection
-            try {
-                connection.instanceFollowRedirects = false
-                connection.connectTimeout = 5_000
-                connection.readTimeout = 5_000
-                connection.requestMethod = method
-                headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
-                val status = connection.responseCode
-                val location = connection.getHeaderField("Location")
-                if (status in listOf(301, 302, 303, 307, 308) && location != null) {
-                    target = URL(target, location)
+            val requestBuilder = Request.Builder()
+                .url(currentUrl)
+                .method(method, null)
+            headers.forEach { (name, value) -> requestBuilder.header(name, value) }
+
+            val call = effectiveClient.newCall(requestBuilder.build())
+            call.timeout().deadlineNanoTime(deadline)
+            call.execute().use { response ->
+                val status = response.code
+                val location = response.header("Location")
+                if (status in REDIRECT_CODES && location != null) {
+                    val trimmed = location.trim()
+                    val nextUrl = trimmed.takeIf { it.isNotEmpty() }?.let { currentUrl.resolve(it) }
+                        ?: throw IOException("Invalid or non-HTTP redirect target")
+                    currentUrl = nextUrl
                 } else {
-                    val fields = connection.headerFields.mapNotNull { (name, values) ->
-                        if (name == null) null else name to values.joinToString(", ")
-                    }.toMap()
-                    return PreflightResponse(target.toString(), status, fields)
+                    val fields = response.headers.toMultimap()
+                        .mapValues { (_, values) -> values.joinToString(", ") }
+                    return PreflightResponse(currentUrl.toString(), status, fields)
                 }
-            } finally {
-                connection.disconnect()
             }
         }
         throw IOException("Too many redirects")
+    }
+
+    companion object {
+        private const val MAX_REDIRECTS = 5
+        private const val CONNECT_TIMEOUT_SECONDS = 5L
+        private const val READ_TIMEOUT_SECONDS = 5L
+        private const val DEFAULT_CALL_TIMEOUT_MS = 15_000L
+        private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
+
+        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .dns(PublicOnlyDns)
+            .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .callTimeout(DEFAULT_CALL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
     }
 }

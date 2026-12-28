@@ -24,11 +24,16 @@ class DownloadHook(private val onProgress: (DownloadProgress) -> Unit) {
     /** Called from Python with raw byte counts (0 when unknown). */
     fun update(downloadedBytes: Long, totalBytes: Long, speedBytesPerSecond: Double) {
         if (cancelled.get()) return
+        val safeSpeed = if (speedBytesPerSecond.isFinite() && speedBytesPerSecond > 0.0) {
+            speedBytesPerSecond
+        } else {
+            0.0
+        }
         onProgress(
             DownloadProgress(
                 downloadedBytes = downloadedBytes.coerceAtLeast(0),
                 totalBytes = totalBytes.coerceAtLeast(0),
-                speedBytesPerSecond = speedBytesPerSecond.coerceAtLeast(0.0),
+                speedBytesPerSecond = safeSpeed,
             )
         )
     }

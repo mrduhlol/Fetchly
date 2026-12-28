@@ -4,11 +4,12 @@ import android.content.Context
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
+import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.File
 
 /** What the repository needs from the engine: extraction as raw JSON. */
 interface LinkExtractor {
@@ -51,6 +52,7 @@ class YtDlpEngine(
         runCatching {
             module().callAttr("extract", url).toString()
         }.getOrElse { exc ->
+            if (exc is CancellationException) throw exc
             failureJson(exc.message ?: "The engine crashed while resolving this link.")
         }
     }
@@ -73,21 +75,25 @@ class YtDlpEngine(
                 hook,
             ).toString()
         }.getOrElse { exc ->
+            if (exc is CancellationException) throw exc
             return@withContext EngineDownload.Failed(
                 exc.message ?: "The engine crashed while downloading."
             )
         }
-        parseDownloadResult(raw)
+        parseDownloadResult(raw, destDir)
     }
 
     private val updatesDir get() = File(context.noBackupFilesDir, "engine-updates").absolutePath
 
     suspend fun maintenance(action: String): String = withContext(io) {
-        require(action in setOf("status", "check", "install", "reset"))
-        runCatching {
-            val current = engineVersion()
-            Python.getInstance().getModule("engine_updates").callAttr(action, updatesDir, current).toString()
-        }.getOrElse { failureJson(it.message ?: "Couldn't maintain the download engine.") }
+        runMaintenance(
+            action = action,
+            updatesDir = updatesDir,
+            loadVersion = { module().callAttr("version").toString() },
+            invokeUpdates = { act, dir, current ->
+                Python.getInstance().getModule("engine_updates").callAttr(act, dir, current).toString()
+            },
+        )
     }
 
     @Synchronized
@@ -101,29 +107,56 @@ class YtDlpEngine(
         return python.getModule(MODULE).also { cachedModule = it }
     }
 
-    private fun parseDownloadResult(raw: String): EngineDownload {
-        val json = runCatching { JSONObject(raw) }.getOrNull()
-            ?: return EngineDownload.Failed("The engine returned unreadable data.")
-        if (json.optBoolean("ok", false)) {
-            val path = json.optString("path").trim()
-            val file = path.takeIf { it.isNotEmpty() }?.let(::File)
-            return when {
-                file == null -> EngineDownload.Failed("The download finished but reported no file.")
-                !file.exists() -> EngineDownload.Failed("The download finished but the file is missing.")
-                else -> EngineDownload.Ok(file)
-            }
-        }
-        if (json.optBoolean("cancelled", false)) return EngineDownload.Cancelled
-        return EngineDownload.Failed(
-            json.optString("error").takeIf { it.isNotBlank() }
-                ?: "The engine reported a failure without a message."
-        )
-    }
-
-    private fun failureJson(message: String): String =
-        """{"ok":false,"error":${JSONObject.quote(message)}}"""
-
     companion object {
         private const val MODULE = "fetchly_yt"
+        private val MAINTENANCE_ACTIONS = setOf("status", "check", "install", "reset")
+
+        internal fun parseDownloadResult(raw: String, destDir: File): EngineDownload {
+            val json = runCatching { JSONObject(raw) }.getOrNull()
+                ?: return EngineDownload.Failed("The engine returned unreadable data.")
+            if (json.optBoolean("ok", false)) {
+                val path = json.optString("path").trim()
+                val file = path.takeIf { it.isNotEmpty() }?.let(::File)
+                    ?: return EngineDownload.Failed("The download finished but reported no file.")
+                if (!file.exists()) {
+                    return EngineDownload.Failed("The download finished but the file is missing.")
+                }
+                if (!file.isFile) {
+                    return EngineDownload.Failed("The download finished but reported an invalid output.")
+                }
+                val canonicalDir = runCatching { destDir.canonicalFile }.getOrNull()
+                    ?: return EngineDownload.Failed("The download finished but the destination path couldn't be verified.")
+                val canonicalFile = runCatching { file.canonicalFile }.getOrNull()
+                    ?: return EngineDownload.Failed("The download finished but the file path couldn't be verified.")
+                if (canonicalFile == canonicalDir || !canonicalFile.toPath().startsWith(canonicalDir.toPath())) {
+                    return EngineDownload.Failed("The download reported a file outside the destination directory.")
+                }
+                return EngineDownload.Ok(canonicalFile)
+            }
+            if (json.optBoolean("cancelled", false)) return EngineDownload.Cancelled
+            return EngineDownload.Failed(
+                json.optString("error").takeIf { it.isNotBlank() }
+                    ?: "The engine reported a failure without a message."
+            )
+        }
+
+        internal fun runMaintenance(
+            action: String,
+            updatesDir: String,
+            loadVersion: () -> String,
+            invokeUpdates: (action: String, updatesDir: String, current: String) -> String,
+        ): String {
+            require(action in MAINTENANCE_ACTIONS)
+            return runCatching {
+                val current = loadVersion()
+                invokeUpdates(action, updatesDir, current)
+            }.getOrElse { exc ->
+                if (exc is CancellationException) throw exc
+                failureJson(exc.message ?: "Couldn't maintain the download engine.")
+            }
+        }
+
+        private fun failureJson(message: String): String =
+            """{"ok":false,"error":${JSONObject.quote(message)}}"""
     }
 }

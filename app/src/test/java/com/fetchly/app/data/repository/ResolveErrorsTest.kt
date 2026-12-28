@@ -1,6 +1,7 @@
 package com.fetchly.app.data.repository
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -39,6 +40,7 @@ class ResolveErrorsTest {
         assertEquals(expected, ResolveErrors.messageFor("[youtube] x: Private video"))
         assertEquals(expected, ResolveErrors.messageFor("[youtube] x: This video is members-only"))
         assertEquals(expected, ResolveErrors.messageFor("ERROR: [generic] x: This request requires authentication"))
+        assertEquals(expected, ResolveErrors.messageFor("ERROR: [instagram] x: Use --cookies-from-browser"))
     }
 
     @Test
@@ -64,6 +66,10 @@ class ResolveErrorsTest {
         assertEquals(
             "This source isn't supported yet.",
             ResolveErrors.messageFor("ERROR: Unsupported URL: https://example.invalid/foo"),
+        )
+        assertEquals(
+            "This source isn't supported yet.",
+            ResolveErrors.messageFor("ERROR: Unsupported URL: https://example.invalid/george/cookies/404"),
         )
     }
 
@@ -96,6 +102,29 @@ class ResolveErrorsTest {
             ),
         )
         assertEquals(expected, ResolveErrors.messageFor("java.net.ConnectException: Connection refused"))
+    }
+
+    @Test
+    fun `substring false positives are not misclassified`() {
+        // "george" must not trigger geo-block
+        assertFalse(ResolveErrors.messageFor("ERROR: [generic] george: unexpected failure").contains("region"))
+        // "404" inside a video ID must not trigger deleted/removed
+        assertFalse(ResolveErrors.messageFor("ERROR: [youtube] id404xyz: unexpected failure").contains("removed"))
+        // "webpage" + "confirm" must not trigger age-restricted
+        assertFalse(
+            ResolveErrors.messageFor("ERROR: Unable to download webpage: please confirm settings")
+                .contains("age-restricted"),
+        )
+        // "cookies" in a URL must not trigger private/login
+        assertFalse(
+            ResolveErrors.messageFor("ERROR: [generic] https://bakery.example/cookies-recipe: unexpected failure")
+                .contains("sign-in"),
+        )
+        // "signature expired" must not trigger engine outdated
+        assertFalse(
+            ResolveErrors.messageFor("ERROR: HTTP 403: Request signature expired")
+                .contains("engine update"),
+        )
     }
 
     @Test

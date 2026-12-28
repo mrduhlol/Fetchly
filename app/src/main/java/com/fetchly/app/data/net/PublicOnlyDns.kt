@@ -1,5 +1,6 @@
 package com.fetchly.app.data.net
 
+import com.fetchly.app.domain.security.UrlSecurity
 import java.net.InetAddress
 import java.net.UnknownHostException
 import okhttp3.Dns
@@ -22,16 +23,11 @@ object PublicOnlyDns : Dns {
     }
 }
 
-/** Loopback, LAN, link-local, unspecified, multicast — v4 and v6 alike. */
+/** Loopback, LAN, link-local, CGNAT, TEST-NET, multicast, reserved and special v4/v6 ranges. */
 internal fun isPrivateAddress(address: InetAddress): Boolean =
-    address.isLoopbackAddress ||
-        address.isAnyLocalAddress ||
-        address.isLinkLocalAddress ||
-        address.isSiteLocalAddress ||
-        address.isMulticastAddress ||
-        address.isUniqueLocalIpv6()
+    UrlSecurity.isNonPublicAddress(address)
 
-/** fd00::/8 — Java's isSiteLocalAddress doesn't cover unique-local IPv6. */
+/** fc00::/7 — unique-local IPv6. */
 internal fun InetAddress.isUniqueLocalIpv6(): Boolean {
     val bytes = address
     return bytes.size == 16 && (bytes[0].toInt() and 0xFE) == 0xFC
