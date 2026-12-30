@@ -79,15 +79,21 @@ class HistoryMapperTest {
     }
 
     @Test
-    fun `clear removes scratch and checkpoints for finished rows only`() = runTest {
+    fun `clear removes scratch, checkpoints, and stranded pending uris for finished rows only`() = runTest {
         val dir = kotlin.io.path.createTempDirectory().toFile()
         try {
-            val repository = HistoryRepository(MemoryHistory()).apply { attachScratchDirectory(dir) }
+            val deletedUris = mutableListOf<String>()
+            val repository = HistoryRepository(MemoryHistory()).apply {
+                attachScratchDirectory(dir)
+                attachPendingUriCleaner { uri -> deletedUris += uri; true }
+            }
             val kept = setOf(DownloadStatus.QUEUED, DownloadStatus.RUNNING, DownloadStatus.PAUSED)
             fun files(id: String) = listOf("_file", "_file.resume.json", "_file.resume.json.tmp")
                 .map { File(dir, Filenames.tempPrefix(id) + it) }
             for (status in DownloadStatus.entries) {
-                repository.upsert(entry.copy(id = status.name, status = status))
+                val pending = if (status == DownloadStatus.COMPLETED) null else "content://media/pending/${status.name}"
+                val output = if (status == DownloadStatus.COMPLETED) "content://media/completed/1" else null
+                repository.upsert(entry.copy(id = status.name, status = status, outputUri = output, pendingUri = pending))
                 files(status.name).forEach { it.writeText("scratch") }
             }
             repository.clear()
@@ -95,20 +101,29 @@ class HistoryMapperTest {
                 assertEquals(status in kept, repository.getById(status.name) != null)
                 files(status.name).forEach { assertEquals(status in kept, it.exists()) }
             }
+            assertEquals(
+                setOf("content://media/pending/FAILED", "content://media/pending/CANCELLED"),
+                deletedUris.toSet(),
+            )
+            val earlyDeleted = mutableListOf<String>()
             val early = HistoryRepository(MemoryHistory())
-            early.upsert(entry.copy(status = DownloadStatus.FAILED))
+            early.upsert(entry.copy(status = DownloadStatus.FAILED, pendingUri = "content://media/pending/early"))
             files(entry.id).forEach { it.writeText("scratch") }
             early.clear()
             early.attachScratchDirectory(dir)
+            early.attachPendingUriCleaner { uri -> earlyDeleted += uri; true }
             files(entry.id).forEach { assertEquals(false, it.exists()) }
+            assertEquals(listOf("content://media/pending/early"), earlyDeleted)
         } finally {
             dir.deleteRecursively()
         }
     }
 
     @Test
-    fun `entry to entity and back is lossless`() {
+    fun `entry to entity and back is lossless including pendingUri`() {
         assertEquals(entry, entry.toEntity().toDomain())
+        val withPending = entry.copy(pendingUri = "content://media/external/video/media/42")
+        assertEquals(withPending, withPending.toEntity().toDomain())
     }
 
     @Test
@@ -178,9 +193,21 @@ private class MemoryHistory : HistoryDao {
     }
     override suspend fun setCompleted(id: String, uri: String, name: String, path: String, size: Long?, updatedAt: Long): Int {
         val active = rows[id]?.takeIf { it.status in listOf("QUEUED", "RUNNING") } ?: return 0
-        upsert(active.copy(status = "COMPLETED", outputUri = uri))
+        upsert(active.copy(status = "COMPLETED", outputUri = uri, outputName = name, outputPath = path, pendingUri = null))
         return 1
     }
+    override suspend fun setPendingUri(id: String, uri: String, updatedAt: Long): Int {
+        val active = rows[id]?.takeIf { it.status in listOf("QUEUED", "RUNNING") } ?: return 0
+        upsert(active.copy(pendingUri = uri, updatedAt = updatedAt))
+        return 1
+    }
+    override suspend fun clearPendingUri(id: String, uri: String, updatedAt: Long): Int {
+        val matched = rows[id]?.takeIf { it.pendingUri == uri } ?: return 0
+        upsert(matched.copy(pendingUri = null, updatedAt = updatedAt))
+        return 1
+    }
+    override suspend fun listOrphanedPending(): List<DownloadEntity> =
+        rows.values.filter { it.pendingUri != null && it.status in listOf("FAILED", "CANCELLED") }
     override suspend fun claim(id: String, updatedAt: Long): Int = error("unused")
     override suspend fun pauseIfActive(id: String, updatedAt: Long): Int = error("unused")
     override suspend fun saveProgress(id: String, bytes: Long, total: Long) = error("unused")

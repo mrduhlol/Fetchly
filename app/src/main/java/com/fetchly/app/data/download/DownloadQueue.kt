@@ -35,6 +35,7 @@ class DownloadQueue(
 
     init {
         history.attachScratchDirectory(TempFiles.dir(context))
+        history.attachPendingUriCleaner { uri -> MediaStorePublisher.delete(context, uri) }
     }
 
     override suspend fun enqueue(media: MediaInfo, option: QualityOption): String = enqueueWithReceipt(media, option).id
@@ -87,7 +88,13 @@ class DownloadQueue(
         val cancelled = history.cancelIfActive(id, System.currentTimeMillis())
         if (!cancelled) return@serial false
         DownloadNotifications.clearTerminal(context, id)
-        withContext(Dispatchers.IO) { workManager.cancelUniqueWork(HistoryRepository.workNameOf(id)).result.get() }
+        withContext(Dispatchers.IO) {
+            workManager.cancelUniqueWork(HistoryRepository.workNameOf(id)).result.get()
+            val pendingUri = history.getById(id)?.pendingUri
+            PublishCoordinator.cleanupPending(
+                id, pendingUri, MediaStorePublisher.asStore(context), history,
+            )
+        }
         pumpLocked()
         true
     }
@@ -95,7 +102,13 @@ class DownloadQueue(
     override suspend fun pause(id: String): Boolean = gate.serial {
         if (!history.pauseIfActive(id, System.currentTimeMillis())) return@serial false
         DownloadNotifications.clearTerminal(context, id)
-        withContext(Dispatchers.IO) { workManager.cancelUniqueWork(HistoryRepository.workNameOf(id)).result.get() }
+        withContext(Dispatchers.IO) {
+            workManager.cancelUniqueWork(HistoryRepository.workNameOf(id)).result.get()
+            val pendingUri = history.getById(id)?.pendingUri
+            PublishCoordinator.cleanupPending(
+                id, pendingUri, MediaStorePublisher.asStore(context), history, onlyIfPending = true,
+            )
+        }
         pumpLocked()
         true
     }
@@ -111,6 +124,15 @@ class DownloadQueue(
             }
             if (!terminal) return@serial false
         }
+        if (entry.status == DownloadStatus.FAILED || entry.status == DownloadStatus.CANCELLED) {
+            entry.pendingUri?.let { pending ->
+                withContext(Dispatchers.IO) {
+                    PublishCoordinator.cleanupPending(
+                        id, pending, MediaStorePublisher.asStore(context), history,
+                    )
+                }
+            }
+        }
         history.setStatus(id, DownloadStatus.QUEUED, null, null, System.currentTimeMillis())
         pumpLocked()
         true
@@ -120,10 +142,17 @@ class DownloadQueue(
     override suspend fun delete(id: String, deleteFile: Boolean): Boolean = gate.serial {
         val entry = history.claimForDeletion(id) ?: return@serial false
         withContext(Dispatchers.IO) { workManager.cancelUniqueWork(HistoryRepository.workNameOf(id)).result.get() }
+        entry.pendingUri?.let { pending ->
+            withContext(Dispatchers.IO) {
+                MediaStorePublisher.delete(context, pending)
+            }
+        }
         if (deleteFile) {
             // MediaStore deletion is a ContentResolver call: never on Main.
             withContext(Dispatchers.IO) {
-                entry.outputUri?.let { MediaStorePublisher.delete(context, it, reportFailure = true) }
+                entry.outputUri?.takeIf { it != entry.pendingUri }?.let {
+                    MediaStorePublisher.delete(context, it, reportFailure = true)
+                }
             }
         }
         history.delete(id)

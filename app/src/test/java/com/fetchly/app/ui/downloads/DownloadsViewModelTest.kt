@@ -75,6 +75,10 @@ class DownloadsViewModelTest {
             updatedAt: Long,
         ): Int = 1
 
+        override suspend fun setPendingUri(id: String, uri: String, updatedAt: Long): Int = 1
+        override suspend fun clearPendingUri(id: String, uri: String, updatedAt: Long): Int = 1
+        override suspend fun listOrphanedPending(): List<DownloadEntity> = emptyList()
+
         override suspend fun cancelIfActive(id: String, updatedAt: Long): Int = 1
         override suspend fun pauseIfActive(id: String, updatedAt: Long): Int = 1
         override suspend fun saveProgress(id: String, bytes: Long, total: Long) {

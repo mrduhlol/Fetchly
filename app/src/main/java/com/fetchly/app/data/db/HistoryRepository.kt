@@ -26,9 +26,11 @@ import org.json.JSONObject
  */
 class HistoryRepository(private val dao: HistoryDao) {
 
-    // The queue is lazy. A clear during startup must survive until it supplies the directory.
+    // The queue is lazy. A clear during startup must survive until it supplies the directory/cleaner.
     private val pendingCleanup = mutableSetOf<String>()
+    private val pendingUriCleanup = mutableSetOf<String>()
     private var scratchDirectory: File? = null
+    private var pendingUriCleaner: ((String) -> Boolean)? = null
 
     internal fun attachScratchDirectory(dir: File) {
         val pending = synchronized(pendingCleanup) {
@@ -36,6 +38,14 @@ class HistoryRepository(private val dao: HistoryDao) {
             pendingCleanup.toList().also { pendingCleanup.clear() }
         }
         pending.forEach { TempFiles.deleteFor(dir, Filenames.tempPrefix(it)) }
+    }
+
+    internal fun attachPendingUriCleaner(cleaner: (String) -> Boolean) {
+        val pending = synchronized(pendingUriCleanup) {
+            pendingUriCleaner = cleaner
+            pendingUriCleanup.toList().also { pendingUriCleanup.clear() }
+        }
+        pending.forEach { uri -> runCatching { cleaner(uri) } }
     }
 
     fun observeAll(): Flow<List<HistoryEntry>> =
@@ -59,6 +69,31 @@ class HistoryRepository(private val dao: HistoryDao) {
     suspend fun setCompleted(id: String, uri: String, name: String, path: String, size: Long?, at: Long): Boolean =
         dao.setCompleted(id, uri, name, path, size, at) > 0
 
+    /** Durably records a MediaStore IS_PENDING URI before writing/finalizing; false if no longer active. */
+    suspend fun setPendingUri(id: String, uri: String, at: Long): Boolean =
+        dao.setPendingUri(id, uri, at) > 0
+
+    /** Clears a previously tracked pending MediaStore URI once deleted or missing. */
+    suspend fun clearPendingUri(id: String, uri: String, at: Long): Boolean =
+        dao.clearPendingUri(id, uri, at) > 0
+
+    /** Removes orphaned pending MediaStore URIs left behind on terminal rows after process death. */
+    suspend fun sweepOrphanedPending(
+        deleteUri: (String) -> Boolean,
+        now: () -> Long = System::currentTimeMillis,
+    ): Int = withContext(NonCancellable + Dispatchers.IO) {
+        var cleaned = 0
+        for (row in dao.listOrphanedPending()) {
+            val uri = row.pendingUri ?: continue
+            val deletedOrGone = runCatching { deleteUri(uri) }.isSuccess
+            if (deletedOrGone) {
+                dao.clearPendingUri(row.id, uri, now())
+                cleaned++
+            }
+        }
+        cleaned
+    }
+
     /** QUEUED/RUNNING → CANCELLED; false when nothing was running. */
     suspend fun cancelIfActive(id: String, at: Long): Boolean = dao.cancelIfActive(id, at) > 0
 
@@ -72,11 +107,23 @@ class HistoryRepository(private val dao: HistoryDao) {
         dao.claimForDeletion(id, System.currentTimeMillis())?.toDomain()
 
     suspend fun clear(): Unit = withContext(NonCancellable + Dispatchers.IO) {
-        val ids = dao.clearAndReturnIds()
+        val cleared = dao.clearAndReturnCleared()
+        val ids = cleared.map { it.id }
+        val uris = cleared.mapNotNull { it.pendingUri }
         val dir = synchronized(pendingCleanup) {
             scratchDirectory.also { if (it == null) pendingCleanup.addAll(ids) }
-        } ?: return@withContext
-        ids.forEach { TempFiles.deleteFor(dir, Filenames.tempPrefix(it)) }
+        }
+        if (dir != null) {
+            ids.forEach { TempFiles.deleteFor(dir, Filenames.tempPrefix(it)) }
+        }
+        if (uris.isNotEmpty()) {
+            val cleaner = synchronized(pendingUriCleanup) {
+                pendingUriCleaner.also { if (it == null) pendingUriCleanup.addAll(uris) }
+            }
+            if (cleaner != null) {
+                uris.forEach { uri -> runCatching { cleaner(uri) } }
+            }
+        }
     }
 
     companion object {
@@ -108,6 +155,7 @@ internal fun DownloadEntity.toDomain(): HistoryEntry = HistoryEntry(
     updatedAt = updatedAt,
     progressBytes = progressBytes,
     progressTotal = progressTotal,
+    pendingUri = pendingUri,
 )
 
 internal fun HistoryEntry.toEntity(): DownloadEntity = DownloadEntity(
@@ -136,6 +184,7 @@ internal fun HistoryEntry.toEntity(): DownloadEntity = DownloadEntity(
     updatedAt = updatedAt,
     progressBytes = progressBytes,
     progressTotal = progressTotal,
+    pendingUri = pendingUri,
 )
 
 /**

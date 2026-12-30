@@ -49,10 +49,25 @@ interface HistoryDao {
 
     @Query(
         "UPDATE downloads SET status = 'COMPLETED', outputUri = :uri, outputName = :name, " +
-            "outputPath = :path, sizeBytes = COALESCE(:size, sizeBytes), errorMessage = NULL, " +
+            "outputPath = :path, pendingUri = NULL, sizeBytes = COALESCE(:size, sizeBytes), errorMessage = NULL, " +
             "errorRaw = NULL, updatedAt = :updatedAt WHERE id = :id AND status IN ('QUEUED', 'RUNNING')"
     )
     suspend fun setCompleted(id: String, uri: String, name: String, path: String, size: Long?, updatedAt: Long): Int
+
+    @Query(
+        "UPDATE downloads SET pendingUri = :uri, updatedAt = :updatedAt " +
+            "WHERE id = :id AND status IN ('QUEUED', 'RUNNING')"
+    )
+    suspend fun setPendingUri(id: String, uri: String, updatedAt: Long): Int
+
+    @Query(
+        "UPDATE downloads SET pendingUri = NULL, updatedAt = :updatedAt " +
+            "WHERE id = :id AND pendingUri = :uri"
+    )
+    suspend fun clearPendingUri(id: String, uri: String, updatedAt: Long): Int
+
+    @Query("SELECT * FROM downloads WHERE pendingUri IS NOT NULL AND status IN ('FAILED', 'CANCELLED')")
+    suspend fun listOrphanedPending(): List<DownloadEntity>
 
     @Query(
         "UPDATE downloads SET status = 'CANCELLED', errorMessage = NULL, errorRaw = NULL, " +
@@ -77,13 +92,16 @@ interface HistoryDao {
     }
 
     @Transaction
-    suspend fun clearAndReturnIds(): List<String> {
-        val ids = observeAll().first().filterNot {
+    suspend fun clearAndReturnCleared(): List<DownloadEntity> {
+        val cleared = observeAll().first().filterNot {
             it.status == "QUEUED" || it.status == "RUNNING" || it.status == "PAUSED"
-        }.map { it.id }
+        }
         clear()
-        return ids
+        return cleared
     }
+
+    @Transaction
+    suspend fun clearAndReturnIds(): List<String> = clearAndReturnCleared().map { it.id }
 
     @Query("DELETE FROM downloads WHERE status NOT IN ('QUEUED', 'RUNNING', 'PAUSED')")
     suspend fun clear()

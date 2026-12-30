@@ -9,6 +9,7 @@ import com.fetchly.app.data.direct.DirectMediaResolver
 import com.fetchly.app.data.download.DownloadNotifications
 import com.fetchly.app.data.download.DownloadQueue
 import com.fetchly.app.data.download.DownloadWorks
+import com.fetchly.app.data.download.MediaStorePublisher
 import com.fetchly.app.data.download.TempFiles
 import com.fetchly.app.data.download.WorkManagerDownloadWorks
 import com.fetchly.app.data.engine.YtDlpEngine
@@ -61,7 +62,7 @@ class AppGraph(context: Context) {
         appContext,
         FetchlyDatabase::class.java,
         "fetchly.db",
-    ).addMigrations(FetchlyDatabase.MIGRATION_1_2).build()
+    ).addMigrations(FetchlyDatabase.MIGRATION_1_2, FetchlyDatabase.MIGRATION_2_3).build()
 
     val history = HistoryRepository(database.historyDao())
 
@@ -77,11 +78,17 @@ class AppGraph(context: Context) {
     val incoming = IncomingLinks()
     val resolver = ResolveUrlUseCase(repository)
 
-    /** Application-start housekeeping: notification channel + scratch sweep. */
+    /** Application-start housekeeping: notification channel + scratch/pending sweep. */
     fun init() {
         DownloadNotifications.ensureChannel(appContext)
         val scratch = TempFiles.dir(appContext)
+        history.attachPendingUriCleaner { uri -> MediaStorePublisher.delete(appContext, uri) }
         scope.launch { TempFiles.cleanupStale(scratch) }
+        scope.launch {
+            runCatching {
+                history.sweepOrphanedPending({ uri -> MediaStorePublisher.delete(appContext, uri, reportFailure = true) })
+            }
+        }
         // Both editions need Python and the extractors. Start them on IO while
         // the user pastes a link, so Lite's first fetch doesn't pay the cold start.
         // warmUp only loads local code; it makes no network requests.

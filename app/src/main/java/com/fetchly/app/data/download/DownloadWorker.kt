@@ -126,7 +126,9 @@ class DownloadWorker(
         try {
             setForeground(foregroundInfo(entry))
             val outcome = try {
-                withProgressPump(entry) { runPipeline(entry, scratch) }
+                withProgressPump(entry) {
+                    reconcilePending(entry) ?: runPipeline(entry, scratch)
+                }
             } catch (exc: CancellationException) {
                 throw exc
             } catch (exc: Exception) {
@@ -225,39 +227,38 @@ class DownloadWorker(
         setStage("Saving…")
         val name = Filenames.displayName(entry.title, option.label, option.container)
         val mime = MimeTypes.forContainer(option.container, audio = option.kind == QualityKind.AUDIO)
-        // Publish and commit the history row as one cancellation-safe step.
-        // Cancellation after copying must never leave an untracked gallery file.
+        // Publish with write-ahead pendingUri persistence so cancellation,
+        // deletion, and process death cannot leave untracked gallery files.
         return withContext(NonCancellable + Dispatchers.IO) {
-            when (
-                val published = MediaStorePublisher.publish(
-                    applicationContext, artifact, name, mime,
-                DownloadPlan.mediaType(option.kind, entry.mediaType),
-                )
-            ) {
-                is PublishResult.Ok -> {
-                    var recorded = false
-                    try {
-                        recorded = graph.history.setCompleted(
-                            entry.id, published.uri, published.displayName, published.uri, artifact.length(),
-                            System.currentTimeMillis(),
-                        )
-                        if (recorded) PipelineOutcome.Completed(
-                            uri = published.uri,
-                            name = published.displayName,
-                            mime = mime,
-                            size = artifact.length(),
-                        ) else PipelineOutcome.Cancelled
-                    } finally {
-                        if (!recorded) MediaStorePublisher.delete(applicationContext, published.uri)
-                    }
-                }
-                is PublishResult.Failed -> PipelineOutcome.Failed(
-                    "The download finished but couldn't be saved to your media library.",
-                    published.raw,
-                    network = false,
-                )
-            }
+            PublishCoordinator.publishAtomically(
+                entry = entry,
+                artifact = artifact,
+                displayName = name,
+                mime = mime,
+                mediaType = DownloadPlan.mediaType(option.kind, entry.mediaType),
+                store = MediaStorePublisher.asStore(applicationContext),
+                history = graph.history,
+            ).toPipelineOutcome()
         }
+    }
+
+    private suspend fun reconcilePending(entry: HistoryEntry): PipelineOutcome? {
+        if (entry.pendingUri == null) return null
+        val mime = MimeTypes.forContainer(entry.container, audio = entry.kind == QualityKind.AUDIO)
+        return withContext(NonCancellable + Dispatchers.IO) {
+            PublishCoordinator.reconcilePending(
+                entry = entry,
+                mime = mime,
+                store = MediaStorePublisher.asStore(applicationContext),
+                history = graph.history,
+            )?.toPipelineOutcome()
+        }
+    }
+
+    private fun PublishCoordinator.Outcome.toPipelineOutcome(): PipelineOutcome = when (this) {
+        is PublishCoordinator.Outcome.Completed -> PipelineOutcome.Completed(uri, name, mime, size)
+        PublishCoordinator.Outcome.Cancelled -> PipelineOutcome.Cancelled
+        is PublishCoordinator.Outcome.Failed -> PipelineOutcome.Failed(message, raw, network = false)
     }
 
     private suspend fun assembleZip(files: List<File>, scratch: File, prefix: String): AssembleOutcome =

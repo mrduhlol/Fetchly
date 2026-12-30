@@ -93,4 +93,5 @@ data class HistoryEntry(
     val updatedAt: Long,
     val progressBytes: Long = 0L,
     val progressTotal: Long = 0L,
+    val pendingUri: String? = null,
 )
