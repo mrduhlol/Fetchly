@@ -33,6 +33,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.fetchly.app.data.AppGraph
+import com.fetchly.app.domain.session.IncomingLinks
+import com.fetchly.app.domain.session.ResolveSession
 import com.fetchly.app.ui.about.AboutScreen
 import com.fetchly.app.ui.downloads.DownloadsScreen
 import com.fetchly.app.ui.downloads.DownloadsViewModel
@@ -56,7 +58,12 @@ object Routes {
 }
 
 @Composable
-fun FetchlyNav(graph: AppGraph, navController: NavHostController = rememberNavController()) {
+fun FetchlyNav(
+    graph: AppGraph,
+    session: ResolveSession,
+    incoming: IncomingLinks,
+    navController: NavHostController = rememberNavController(),
+) {
     val entry by navController.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -64,7 +71,7 @@ fun FetchlyNav(graph: AppGraph, navController: NavHostController = rememberNavCo
     NavHost(navController = navController, startDestination = Routes.HOME, modifier = Modifier.weight(1f)) {
         composable(Routes.HOME) {
             val viewModel: HomeViewModel = viewModel {
-                HomeViewModel(graph.resolver, graph.session, graph.incoming)
+                HomeViewModel(graph.resolver, session, incoming)
             }
             HomeScreen(
                 viewModel = viewModel,
@@ -76,20 +83,20 @@ fun FetchlyNav(graph: AppGraph, navController: NavHostController = rememberNavCo
 
         composable(Routes.BATCH) {
             val vm: com.fetchly.app.ui.batch.BatchViewModel = viewModel {
-                com.fetchly.app.ui.batch.BatchViewModel(graph.resolver, graph.session, graph.queue)
+                com.fetchly.app.ui.batch.BatchViewModel(graph.resolver, session, graph.queue)
             }
             com.fetchly.app.ui.batch.BatchScreen(vm, { navController.popBackStack() }, { navController.navigate(Routes.DOWNLOADS) })
         }
         composable(Routes.RESULT) {
             // Guard: arriving without a fresh analysis (process death, a
             // restored back stack) has nothing honest to show.
-            val media by graph.session.info.collectAsStateWithLifecycle()
+            val media by session.info.collectAsStateWithLifecycle()
             if (media == null) {
                 LaunchedEffect(Unit) { navController.popBackStack() }
                 return@composable
             }
             val viewModel: ResultViewModel = viewModel {
-                ResultViewModel(graph.session, graph.settings.defaultQuality, graph.queue)
+                ResultViewModel(session, graph.settings.defaultQuality, graph.queue)
             }
             ResultScreen(
                 viewModel = viewModel,
@@ -114,7 +121,7 @@ fun FetchlyNav(graph: AppGraph, navController: NavHostController = rememberNavCo
                 onBack = { navController.popBackStack() },
                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                 onChooseFormat = { url ->
-                    graph.incoming.share(url)
+                    incoming.share(url)
                     navController.popBackStack(Routes.HOME, inclusive = false)
                 },
             )
@@ -130,7 +137,7 @@ fun FetchlyNav(graph: AppGraph, navController: NavHostController = rememberNavCo
                 onBack = { navController.popBackStack() },
                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                 onChooseFormat = { url ->
-                    graph.incoming.share(url)
+                    incoming.share(url)
                     navController.popBackStack(Routes.HOME, inclusive = false)
                 },
             )

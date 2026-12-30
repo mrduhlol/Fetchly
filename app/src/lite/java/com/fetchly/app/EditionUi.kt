@@ -38,6 +38,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fetchly.app.data.AppGraph
 import com.fetchly.app.domain.batch.BatchLinks
+import com.fetchly.app.domain.session.IncomingLinks
 import com.fetchly.app.lite.*
 import com.fetchly.app.ui.downloads.DownloadsViewModel
 import com.fetchly.app.ui.settings.SettingsViewModel
@@ -49,7 +50,7 @@ import kotlinx.coroutines.launch
 /** Edition boundary: full and Lite share download services, but have separate screens. */
 object EditionUi {
     @Composable
-    fun Root(graph: AppGraph, requestNotifications: (() -> Unit) -> Unit) {
+    fun Root(graph: AppGraph, incoming: IncomingLinks, requestNotifications: (() -> Unit) -> Unit) {
         val welcomeVm: WelcomeViewModel = viewModel { WelcomeViewModel(graph.settings) }
         val welcome by welcomeVm.state.collectAsStateWithLifecycle()
         val uiScale by graph.settings.uiScale.collectAsStateWithLifecycle(initialValue = UiScale.COMPACT)
@@ -59,7 +60,7 @@ object EditionUi {
                     when (welcome.completed) {
                         null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                         false -> Welcome(welcome.saving, welcome.error, welcomeVm::getStarted)
-                        true -> Main(graph, requestNotifications)
+                        true -> Main(graph, incoming, requestNotifications)
                     }
                 }
             }
@@ -105,7 +106,7 @@ object EditionUi {
     }
 
     @Composable
-    private fun Main(graph: AppGraph, requestNotifications: (() -> Unit) -> Unit) {
+    private fun Main(graph: AppGraph, incomingLinks: IncomingLinks, requestNotifications: (() -> Unit) -> Unit) {
         var route by rememberSaveable { mutableStateOf("home") }
         var settingsOpen by rememberSaveable { mutableStateOf(false) }
         val tabState = rememberSaveableStateHolder()
@@ -113,14 +114,14 @@ object EditionUi {
         val state by vm.state.collectAsStateWithLifecycle()
         val downloadsVm: DownloadsViewModel = viewModel { DownloadsViewModel(graph.history, graph.queue, graph.downloadWorks) }
         val context = LocalContext.current
-        val incoming by graph.incoming.pending.collectAsStateWithLifecycle()
+        val incoming by incomingLinks.pending.collectAsStateWithLifecycle()
         LaunchedEffect(incoming, state.adding, state.complete) {
             val entry = incoming ?: return@LaunchedEffect
             if (state.adding || state.complete) return@LaunchedEffect
             if (vm.resolve(entry.text)) {
                 settingsOpen = false
                 route = "home"
-                graph.incoming.consume(entry.id)
+                incomingLinks.consume(entry.id)
             }
         }
         LaunchedEffect(state.complete) {

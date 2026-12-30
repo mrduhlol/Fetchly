@@ -29,6 +29,7 @@ import com.fetchly.app.ui.splash.FetchlySplash
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.rememberNavController
 import com.fetchly.app.data.AppGraph
@@ -41,6 +42,9 @@ import com.fetchly.app.ui.theme.FetchlyTheme
 class MainActivity : ComponentActivity() {
 
     private val graph: AppGraph get() = (application as FetchlyApp).graph
+    private val activitySession: ActivitySessionViewModel by lazy {
+        ViewModelProvider(this)[ActivitySessionViewModel::class.java]
+    }
     private var pendingViewLink by mutableStateOf<String?>(null)
 
     /** Notification permission prompt; the ask happens once, quietly. */
@@ -51,15 +55,19 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (redirectSharedIntent(intent, finishMain = true)) return
         enableEdgeToEdge()
+        val sessionOwner = activitySession
         if (savedInstanceState == null) {
             handleIncoming(intent)
         } else {
-            savedInstanceState.getString(STATE_PENDING_VIEW_LINK)?.let { deliverViewLink(it) }
+            val restored = savedInstanceState.getString(STATE_PENDING_VIEW_LINK)
+            if (sessionOwner.shouldRestorePendingLink(restored)) {
+                deliverViewLink(restored!!)
+            }
         }
         if (BuildConfig.IS_LITE) {
             enableEdgeToEdge(statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
                 navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT))
-            setContent { EditionUi.Root(graph) { action ->
+            setContent { EditionUi.Root(graph, sessionOwner.incoming) { action ->
                 requestNotificationPermissionIfNeeded()
                 action()
             } }
@@ -100,11 +108,11 @@ class MainActivity : ComponentActivity() {
                                 false -> WelcomeScreen(welcome, welcomeViewModel::getStarted)
                                 true -> {
                                     val navigation = rememberNavController()
-                                    FetchlyNav(graph, navigation)
+                                    FetchlyNav(graph, sessionOwner.session, sessionOwner.incoming, navigation)
                                     LaunchedEffect(pendingViewLink) {
                                         val link = pendingViewLink ?: return@LaunchedEffect
                                         navigation.popBackStack(Routes.HOME, inclusive = false)
-                                        graph.incoming.share(link)
+                                        sessionOwner.incoming.share(link)
                                         pendingViewLink = null
                                     }
                                 }
@@ -128,7 +136,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        val pending = if (BuildConfig.IS_LITE) graph.incoming.text.value else pendingViewLink
+        val pending = pendingViewLink ?: activitySession.incoming.text.value
         outState.putString(STATE_PENDING_VIEW_LINK, pending)
     }
 
@@ -147,7 +155,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun deliverViewLink(link: String) {
-        if (BuildConfig.IS_LITE) graph.incoming.share(link)
+        if (BuildConfig.IS_LITE) activitySession.incoming.share(link)
         else pendingViewLink = link.take(128 * 1024 + 1)
     }
 
