@@ -514,6 +514,28 @@ class PublishCoordinatorTest {
     }
 
     @Test
+    fun `transient delete failure on stale pending row fails safely without overwriting pendingUri`() = runTest {
+        val store = SyntheticMediaStore()
+        val dao = SyntheticHistoryDao()
+        val history = HistoryRepository(dao)
+        val staleUri = "content://synthetic.mediastore/video/stale-locked"
+        store.entries[staleUri] = StoredMedia(staleUri, "Locked.mp4", pending = true, bytes = ByteArray(16))
+        val entry = sampleEntry("locked-1").copy(pendingUri = staleUri)
+        history.upsert(entry)
+
+        val failingView = store.openProcessView(failDelete = true)
+        val outcome = PublishCoordinator.publishAtomically(
+            entry, sampleArtifact(), "Locked.mp4", "video/mp4", MediaType.VIDEO,
+            failingView, history, now = { 300L },
+        )
+
+        assertTrue(outcome is PublishCoordinator.Outcome.Failed)
+        assertEquals(0, store.createCalls)
+        assertEquals(staleUri, history.getById(entry.id)!!.pendingUri)
+        assertTrue(staleUri in store.entries)
+    }
+
+    @Test
     fun `claimForDeletion returns crashed pendingUri even when outputUri is null`() = runTest {
         val dao = SyntheticHistoryDao()
         val history = HistoryRepository(dao)

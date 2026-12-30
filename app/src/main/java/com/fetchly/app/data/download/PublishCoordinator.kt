@@ -82,10 +82,15 @@ internal object PublishCoordinator {
             }
 
             PublishedEntryState.PENDING -> {
-                val deletedOrGone = runCatching { store.delete(pendingUri, reportFailure = true) }.isSuccess
-                if (deletedOrGone) {
-                    history.clearPendingUri(entry.id, pendingUri, now())
+                val deleteResult = runCatching { store.delete(pendingUri, reportFailure = true) }
+                if (deleteResult.isFailure) {
+                    return Outcome.Failed(
+                        SAVE_FAILED_MESSAGE,
+                        deleteResult.exceptionOrNull()?.message
+                            ?: "could not clean up the previous interrupted save",
+                    )
                 }
+                history.clearPendingUri(entry.id, pendingUri, now())
                 null
             }
 

@@ -41,7 +41,7 @@ data class DownloadEntity(
     val updatedAt: Long,
     @ColumnInfo(defaultValue = "0") val progressBytes: Long = 0L,
     @ColumnInfo(defaultValue = "0") val progressTotal: Long = 0L,
-    @ColumnInfo(defaultValue = "NULL") val pendingUri: String? = null,
+    val pendingUri: String? = null,
 )
 
 /** Fresh installs only — history never migrates from the old app. */

@@ -127,6 +127,15 @@ class HistoryMapperTest {
     }
 
     @Test
+    fun `pendingUri column matches nullable MIGRATION_2_3 without explicit SQL default mismatch`() {
+        val field = DownloadEntity::class.java.getDeclaredField("pendingUri")
+        val columnInfo = field.getAnnotation(androidx.room.ColumnInfo::class.java)
+        assertEquals(null, columnInfo)
+        assertEquals(2, FetchlyDatabase.MIGRATION_2_3.startVersion)
+        assertEquals(3, FetchlyDatabase.MIGRATION_2_3.endVersion)
+    }
+
+    @Test
     fun `entity carries the work name the queue uses`() {
         assertEquals("fetchly_abc-123", entry.toEntity().workName)
     }
